@@ -50,6 +50,7 @@ async function ev(page, expression) {
 async function waitFor(fn, label, timeout = 20000) { const s = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - s > timeout) throw new Error('timeout ' + label); await sleep(100); } }
 
 const WECHAT_UA = 'Mozilla/5.0 (Linux; Android 16; V2528A Build/TP1A.220624.014; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36 XWEB/1300139 MMWEBSDK/20260201 MicroMessenger/8.0.58.2800(0x28003A53) WeChat/arm64 Weixin NetType/WIFI Language/zh_CN ABI/arm64';
+const QUARK_UA = 'Mozilla/5.0 (Linux; U; Android 16; zh-CN; V2528A Build/TP1A.220624.014) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Quark/10.21.0.1185 Mobile Safari/537.36';
 
 async function main() {
   // ---------- 静态检查 ----------
@@ -194,6 +195,27 @@ async function main() {
     console.log('   微信手动提示:', wxToast);
     ok(wxToast.includes('我 → 设置 → 通用') && wxToast.includes('横屏模式'), '微信里点横屏全屏：给出「我 → 设置 → 通用 → 横屏模式」路径');
     ok(wxToast.includes('在浏览器中打开'), '并给出「在浏览器中打开」的备选');
+
+    // ---------- 夸克 UA ----------
+    console.log('\nG) 夸克 UA：提示去设置开「全屏显示」');
+    await page.send('Emulation.setUserAgentOverride', { userAgent: QUARK_UA });
+    await load(`http://127.0.0.1:${PORT}/`);
+    dbg = await ev(page, 'window.__scf.getDebug()');
+    ok(dbg.quark === true && dbg.wechat === false, '夸克 UA 被识别（quark=true, wechat=false）');
+    await ev(page, `document.getElementById('btn-solo').click();`);
+    await waitFor(() => ev(page, "window.__scf.getScreen()==='game'"), 'quark game screen');
+    await waitFor(() => ev(page, "!document.getElementById('toast').classList.contains('hidden') && document.getElementById('toast').textContent.includes('全屏显示')"), 'quark hint toast', 6000);
+    const qHint = await ev(page, "document.getElementById('toast').textContent");
+    console.log('   夸克对局提示:', qHint);
+    ok(qHint.includes('全屏显示') && qHint.includes('横屏全屏'), '夸克：提示去设置打开「全屏显示」');
+    await waitFor(() => ev(page, '(() => { const r = window.__scf.getDebug().rotate; return r && r.ms > 0; })()'), 'quark auto attempt', 8000);
+    const beforeAt4 = await ev(page, 'window.__scf.getDebug().rotate.at');
+    await ev(page, "document.getElementById('btn-landscape').click()");
+    await waitFor(() => ev(page, `(() => { const r = window.__scf.getDebug().rotate; return r && r.feedback === true && r.ms > 0 && r.at !== ${beforeAt4}; })()`), 'quark manual attempt', 8000);
+    await sleep(300);
+    const qToast = await ev(page, "document.getElementById('toast').textContent");
+    console.log('   夸克手动提示:', qToast);
+    ok(qToast.includes('夸克') && qToast.includes('全屏显示'), '夸克点「横屏全屏」→ 提示去设置开「全屏显示」');
 
     console.log(`\n手机端自动横屏测试全部通过（${passed} 项）`);
   } finally {
