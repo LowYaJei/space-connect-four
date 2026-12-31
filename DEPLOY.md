@@ -107,6 +107,90 @@ docker run -d --name scf -p 8000:8000 --restart unless-stopped space-connect-fou
 
 ---
 
+## 方案 B2：腾讯云轻量应用服务器 —— 从申请到上线（保姆级）
+
+> 适合：想自己有一台一直开着的服务器，国内访问也稳。本项目很轻，**最低配就够**。
+> 费用：新用户活动机常见「2 核 2G / 3M 带宽」约几十元/年（以购买页为准）。
+
+### ① 注册 + 实名
+
+1. 打开 <https://cloud.tencent.com/> → 注册 / 登录（微信扫码最方便）
+2. 按提示做**实名认证**（个人：身份证 + 人脸识别）
+
+### ② 买一台「轻量应用服务器」
+
+1. 进入 <https://buy.cloud.tencent.com/lighthouse>（或控制台搜「轻量应用服务器」）
+2. 选：
+   - 地域：离你近的（广州 / 上海 / 北京 / 成都）
+   - 镜像：**系统镜像 → Ubuntu 22.04 LTS**
+   - 套餐：最低配套餐即可（2 核 2G / 3M 或更低配）
+   - 时长：1 个月 / 1 年
+3. 设置 **root 密码**（记住）
+4. 下单 → 等 1–2 分钟 → 实例列表里出现 → 记下 **公网 IP**
+
+### ③ 放行 8000 端口
+
+控制台 → 轻量应用服务器 → 点进实例 → **防火墙** → 添加规则：
+
+- 协议 `TCP` ・ 端口 `8000` ・ 来源 `0.0.0.0/0` ・ 备注 `scf`
+
+### ④ 登录服务器
+
+- 最简单：实例详情页 → **登录**（网页终端）
+- 或本机 PowerShell：`ssh root@<公网IP>`，输入 ② 的密码
+
+### ⑤ 部署（复制粘贴）
+
+**方式 A：Docker（推荐，干净）**
+
+```bash
+curl -fsSL https://get.docker.com | sh
+git clone https://github.com/LowYaJei/space-connect-four.git
+cd space-connect-four
+docker build -t space-connect-four .
+docker run -d --name scf -p 8000:8000 --restart unless-stopped space-connect-four
+```
+
+**方式 B：直接用 Node**
+
+```bash
+curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+sudo apt-get install -y nodejs git
+git clone https://github.com/LowYaJei/space-connect-four.git
+cd space-connect-four
+npm install --omit=dev
+sudo npm i -g pm2
+pm2 start server.js --name scf
+pm2 save
+pm2 startup          # 按提示复制执行它给的那行命令（开机自启）
+```
+
+> 不想用 git：本机 PowerShell 里
+> `scp -r "C:\Users\刘仁平用\Documents\deepseek-harness\default-workspace\space-connect-four" root@<公网IP>:/root/`
+> （Windows 自带 OpenSSH scp；不要传 node_modules），然后 `cd /root/space-connect-four` 继续 ⑤。
+
+### ⑥ 验证
+
+- 浏览器打开 `http://<公网IP>:8000` → 能创建房间 / 人机对战
+- `curl http://<公网IP>:8000/health` → `{"ok":true,"rooms":0,"lines":76}`
+
+### ⑦ 可选：域名 + HTTPS
+
+- **中国大陆地域**绑定域名要 **ICP 备案**（腾讯云备案，通常 1–2 周）→ 不备案就直接用 `http://IP:8000`
+- 香港 / 新加坡等境外地域不需要备案
+- 有域名后：Nginx 反代到 `127.0.0.1:8000` + certbot 证书（记得转发 WebSocket 的 Upgrade 头）
+
+### 常见问题
+
+- 打不开 → 先看 ③ 防火墙放行没有；`ssh` 上去 `curl 127.0.0.1:8000/health` 看服务在不在；再看 `docker ps` / `pm2 status`
+- 服务器重启后 → Docker 的 `--restart unless-stopped`、pm2 的 `pm2 startup` 会自动拉起
+- 服务器到期会停 → 记得续费
+- 微信/QQ 内置浏览器可能黑屏 → 用系统浏览器打开
+
+**不想自己管服务器？** 可看「腾讯云开发 CloudBase → 云托管」（Docker 托管、自动给 https 域名，按量计费），流程和上面 Docker 那步一样（选 Dockerfile 部署、端口 8000）。
+
+---
+
 ## 方案 C：其它支持 Node 的托管平台
 
 思路都一样：**Build `npm install --omit=dev` → Start `npm start` → 设置 PORT**（平台通常自动注入）。
