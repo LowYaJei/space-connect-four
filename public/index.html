@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#060a14">
+  <title>空间四子棋 · Space Connect Four</title>
+  <link rel="stylesheet" href="./style.css?v=20261231b">
+</head>
+<body>
+  <div id="scene" aria-hidden="true"></div>
+  <noscript>
+    <div style="position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:24px;background:#060a14;color:#e8eefc;font:15px/1.8 system-ui,sans-serif;text-align:center">
+      需要开启 JavaScript 才能玩「空间四子棋」。
+    </div>
+  </noscript>
+
+  <!-- 游戏中顶部 HUD -->
+  <div id="hud" class="hud hidden">
+    <div class="hud-side">
+      <span class="chip"><span class="chip-label">房间</span><b id="hud-code">—</b></span>
+    </div>
+    <div id="hud-turn" class="hud-turn">
+      <span id="turn-dot" class="dot white"></span>
+      <span id="turn-text">…</span>
+    </div>
+    <div class="hud-side hud-side-right">
+      <span class="chip"><span id="me-dot" class="dot white"></span><span id="me-text">你执白</span></span>
+    </div>
+  </div>
+
+  <!-- 主菜单 -->
+  <div id="screen-home" class="screen">
+    <div class="card home-card">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true"><i></i></div>
+        <div class="brand-text">
+          <h1>空间四子棋</h1>
+          <p class="brand-sub">SPACE CONNECT FOUR</p>
+        </div>
+      </div>
+
+      <p class="lead">把圆润的珠形棋子套上柱子，让四枚棋子在空间里连成一线。</p>
+
+      <label class="field">
+        <span class="field-label">你的昵称</span>
+        <input id="input-name" type="text" maxlength="12" placeholder="给自己起个名字" autocomplete="off" spellcheck="false">
+      </label>
+
+      <button id="btn-create" class="btn btn-primary btn-block">创建房间</button>
+      <button id="btn-solo" class="btn btn-secondary btn-block btn-solo" title="和电脑下棋，电脑棋力还不错">🤖 人机对战（挑战电脑）</button>
+
+      <div class="divider"><span>或加入朋友的房间</span></div>
+
+      <div class="join-row">
+        <input id="input-code" type="text" maxlength="5" placeholder="5 位房间号" autocomplete="off" spellcheck="false">
+        <button id="btn-join" class="btn btn-secondary">加入房间</button>
+      </div>
+
+      <ul class="rules-mini">
+        <li><b>16</b> 根柱子 · 每柱 <b>4</b> 层 · 共 <b>64</b> 个落点</li>
+        <li>棋子受重力下落，只能叠在柱子里已有的棋子之上</li>
+        <li>横线、竖线、面对角线、体对角线 —— 四子连线即胜</li>
+        <li>全盘共 <b>76</b> 条获胜直线，包括 4 条立方体体对角线</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- 等待对手 -->
+  <div id="screen-wait" class="screen hidden">
+    <div class="card wait-card">
+      <div class="spinner" aria-hidden="true"></div>
+      <h2>等待对手加入…</h2>
+      <p class="wait-desc">把这个房间号发给你的朋友，他输入后即可开始对战</p>
+      <div id="wait-code" class="room-code-big">—</div>
+      <button id="btn-copy-code" class="btn btn-secondary">复制房间号</button>
+      <p class="wait-me" id="wait-me">你执白 · 白方先手</p>
+      <button id="btn-cancel-wait" class="btn btn-ghost">返回首页</button>
+    </div>
+  </div>
+
+  <!-- 结算面板 -->
+  <div id="result" class="result hidden">
+    <div class="result-card">
+      <div class="result-eyebrow">GAME OVER</div>
+      <h2 id="result-title">你赢了！</h2>
+      <p id="result-sub">体对角线四连！</p>
+      <div class="result-actions">
+        <button id="btn-rematch" class="btn btn-primary">再来一局</button>
+        <button id="btn-result-leave" class="btn btn-ghost">离开房间</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 底部提示 -->
+  <div id="hint" class="hint hidden">
+    <span id="hint-text">点击一根柱子落子 · 拖动旋转视角 · 滚轮缩放</span>
+  </div>
+
+  <!-- 右下角工具 -->
+  <div id="toolbar" class="toolbar hidden">
+    <button id="btn-landscape" class="tool-btn hidden" title="全屏并尝试锁定为横屏（手机）">⇄ 横屏全屏</button>
+    <button id="btn-reset-view" class="tool-btn" title="把视角恢复到初始位置">⟲ 重置视角</button>
+    <button id="btn-leave" class="tool-btn" title="离开当前房间，回到首页">✕ 退出房间</button>
+  </div>
+
+  <!-- 连接断开 -->
+  <div id="conn-lost" class="screen hidden">
+    <div class="card conn-card">
+      <h2>连接已断开</h2>
+      <p>服务器可能已停止，或者网络连接中断了。</p>
+      <button id="btn-reload" class="btn btn-primary">刷新页面</button>
+    </div>
+  </div>
+
+  <!-- 轻提示 -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- 启动诊断（内联、先于 bundle）：脚本报错 / 根本没启动时给出可读提示，而不是黑屏 -->
+  <script>
+    (function () {
+      function show(title, detail) {
+        try {
+          var box = document.getElementById('boot-error');
+          if (!box) {
+            box = document.createElement('div');
+            box.id = 'boot-error';
+            box.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:28px;background:#060a14;color:#e8eefc;font:15px/1.7 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;text-align:center';
+            document.body.appendChild(box);
+          }
+          box.innerHTML = '';
+          var h = document.createElement('div');
+          h.style.cssText = 'font-size:17px;font-weight:700';
+          h.textContent = title;
+          var tip = document.createElement('div');
+          tip.style.cssText = 'opacity:.9;font-size:13.5px;max-width:460px';
+          tip.textContent = '请点右上角「···」→「在浏览器中打开」，或换用系统浏览器 / Chrome。微信、QQ 内置浏览器可能不支持 WebGL。';
+          box.appendChild(h); box.appendChild(tip);
+          if (detail) {
+            var p = document.createElement('div');
+            p.style.cssText = 'opacity:.65;font-size:12px;max-width:460px;word-break:break-all;white-space:pre-wrap';
+            p.textContent = detail;
+            box.appendChild(p);
+          }
+        } catch (e) {}
+      }
+      window.__scfShowBootError = show;
+      window.addEventListener('error', function (ev) {
+        if (window.__scf) return;
+        show('页面启动出错',
+          (ev && ev.message ? ev.message : '脚本错误') +
+          (ev && ev.filename ? '\n' + ev.filename.split('/').pop() + ':' + ev.lineno : '') +
+          '\nUA: ' + navigator.userAgent);
+      });
+      window.addEventListener('unhandledrejection', function (ev) {
+        if (window.__scf) return;
+        show('页面启动出错', String(ev && ev.reason && (ev.reason.stack || ev.reason.message || ev.reason)));
+      });
+      window.addEventListener('load', function () {
+        setTimeout(function () {
+          if (window.__scf) return;
+          show('页面没能启动', 'bundle.js 可能没能加载 / 执行。可刷新重试，或在网址后加 ?nopcss 再试。\nUA: ' + navigator.userAgent);
+        }, 9000);
+      });
+    })();
+  </script>
+
+  <!-- 已用 scripts/build-client.js 把 game.js + three + OrbitControls 打成普通 IIFE 脚本：
+       不依赖 importmap / ES Module，QQ、微信等内置浏览器也能直接打开玩。 -->
+  <script defer src="./bundle.js?v=20261231b"></script>
+</body>
+</html>

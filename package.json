@@ -1,0 +1,28 @@
+{
+  "name": "space-connect-four",
+  "version": "1.0.0",
+  "private": true,
+  "description": "空间四子棋 — 3D 联机四子棋 (16 根柱子 × 4 层, 圆润球珠棋子, 重力, 76 条获胜直线, 房间布景)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test/logic.test.js && node test/ws.test.js",
+    "test:browser": "node test/browser.test.js",
+    "build": "node scripts/build-client.js",
+    "test:mobile": "node test/mobile.test.js",
+    "test:http": "node test/http.test.js",
+    "test:picking": "node test/picking.test.js",
+    "test:winview": "node test/winview.test.js",
+    "test:ai": "node test/ai.test.js",
+    "test:solo": "node test/solo.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

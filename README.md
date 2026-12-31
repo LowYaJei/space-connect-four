@@ -1,3 +1,192 @@
-# space-connect-four
+# 空间四子棋 · Space Connect Four
 
-初始化仓库（马上会被正式内容替换）。
+一款联机的 3D 四子棋：棋盘是 **4 × 4 根柱子、每柱最多 4 层**；两位玩家分别执 **白色（浅木）** 与 **棕色（深胡桃木）** 的圆润木质球珠棋子（实心圆球，无穿孔；哑光木纹漫反射），轮流落子，棋子受重力下坠。任意一条空间直线上同色四子相连即胜 —— 包含横向、竖向、面对角线和立方体的体对角线，全盘共 **76 条**获胜直线。
+
+对局发生在一间 38×38、层高约 19 的暖光房间里：木地板、圆地毯、书架、挂画、挂钟、窗户与窗帘、盆栽。房间没有吊灯（避免转动视角时挡镜头）—— 柱子与棋子的斜影由一盏**固定在右侧窗户一侧的平行光**投下（从右侧斜上方斜射下来，方向斜穿棋盘；影子方向固定，不会随转动视角而移动）。
+
+![主菜单](docs/screenshots/home.png)
+
+## 玩法
+
+- **棋盘**：16 根柱子（4×4 排列），每根柱子从下往上最多叠 4 枚棋子，共 64 个落点。柱高加高，每颗棋子是饱满的**实心木质圆球**（无穿孔，不会透出中间柱芯）。
+- **重力**：棋子只能落在该柱最下面的空位上；落子时棋子从柱顶套入，加速下落，落地会轻轻弹一下。
+- **获胜**：横线、竖线、面对角线、体对角线 —— 四子连成一线即胜。
+- **落子**：点击柱子（不用选层，重力决定层）。鼠标悬停时会高亮柱子，并在落点显示半透明预览棋子。**手机（触屏）是两段式：先点一下柱子 → 柱子亮起并显示落点预览；再点同一根亮着的柱子 → 确定落子**。点别的柱子可改选，点空白取消。
+- **柱子拾取（防选错）**：不再用「半径 0.95、高 7.6 的隐形大圆柱」做热区（低视角时它会盖住后排柱顶 → 永远选到前面一根）。现在先对**真实可见几何体**做 raycast（柱身 r=0.16 / 柱帽 / 柱脚 / 棋子），没打中时再用**柱顶屏幕距离兜底**：鼠标 28px / 触屏 46px，且要求该柱顶从镜头看没被挡住。低视角下点哪根柱顶就选中哪根（`test/picking.test.js`）。
+- **手机**：**点「创建房间 / 加入房间」进房时尝试全屏 + 锁定横屏**（`requestMobileLandscape()`，必须在点击手势里调用；先立即 `lock('landscape')` 一次，fullscreen 成功后再锁一次 — 兼容不同浏览器的时序要求）。不支持的浏览器（如夸克 / iPhone Safari）会静默失败，**进对局后会提示一次**「点右下角「⇄ 横屏全屏」或开自动旋转」；手动按钮会 toast 失败原因。竖屏 / 横屏都会自动适配：竖屏 fov 自动加大（45° → 最多约 78°）让棋盘完整入画；横屏回到 45° 并启用紧凑的主菜单布局。旋转检测做了多重保险：`resize` + `orientationchange` + `screen.orientation.change` + `visualViewport.resize`，并在每帧对比视口尺寸兜底。单指拖动旋转，双指缩放 / 平移。
+- **落子音效**：棋子第一次碰到桌面时 `playMarbleBounce()` 播放真实录音 **`public/audio/marble-bounce.mp3`**（用户提供的「弹珠桌面弹跳_嗒嗒嗒片段」，13.5 KB；用 `Audio` 元素，`currentTime=0` 重播）。胜利音仍用 WebAudio 合成（`playWinChime()`）。
+- **画质**：统一高画质（dpr ≤ 2、2048 阴影、PCSS）—— 曾尝试给手机 / 安卓微信 QQ 降画质（dpr 1、关阴影、`?lowfx`）但手机观感太差，已全部撤回。`?nopcss` 仍可关 PCSS 做对比。**客户端错误上报**保留：`window.error` / `unhandledrejection` / `webglcontextlost` 会 `POST /api/client-error` → 服务器日志 `[client-error] …`（`GET /api/client-errors` 最近 40 条）；丢上下文时只上报，不再自动刷新 / 降画质。
+- **视角**：左键拖动旋转 · 滚轮缩放 · 右键拖动平移 · 右下角「重置视角」。俯仰可以**自由转动**（平视 ↔ 俯视，没有天花板角度限制）；最低只能到水平面（看不到桌子底下）。**缩放最远距离按当前方位角动态限制，保证镜头始终留在房间内**（水平位置不越过墙面，留 0.45 余量）—— 墙不会被隐藏、也不会出现黑角。默认方位下最远约 20.3（缩放范围 13.5–20.3）；把镜头抬高成俯视时可以拉得更远（最多 32）。天花板单面：镜头升到其上方时背面被剔除（俯视能看到房间）。
+- **胜利演出**：最后一枚棋子落稳后，4 枚获胜棋子发光并连成金色线条；相机会自动用 1.5 秒缓动飞到最能看清这条线的位置（会在 36 个方向里挑：镜头必须在房间内、不被其它柱子/棋子遮挡、不顺着连线看）；底部弹出结算面板，可点击「再来一局」（先手自动交换）。
+- **联机**：创建房间 → 把 5 位房间号告诉朋友 → 对方「加入房间」后自动开局。白方先手。
+- **人机对战**：首页点「🤖 人机对战（挑战电脑）」→ 不用房间号，直接和 AI 下。玩家执白先手，电脑执棕；电脑「思考」0.45~0.8s 后用 α-β 搜索落子（≤650ms）。「再来一局」交换先手（电脑可能先走）。AI 会：一步能赢就赢、对手一步能赢就挡、寻找双威胁/做局，不是随机乱下。
+
+## 运行
+
+需要 **Node.js 18+**。
+
+```bash
+cd space-connect-four
+npm install        # 只需 ws 一个依赖（本工作区已经装好了）
+node server.js     # 或 npm start
+```
+
+打开 <http://localhost:8000>。
+
+> 本工作区的 `node` 没有加入 PATH，如果直接 `node server.js` 提示找不到命令，可以用内置的 Node：
+> ```powershell
+> & "C:\Users\刘仁平用\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\node\bin\node.exe" server.js
+> ```
+> 服务器现在已在后台运行，直接打开 <http://localhost:8000> 就能玩。
+
+**两个人在同一台电脑上试玩**：开两个浏览器标签页，一个「创建房间」，另一个输入房间号「加入房间」。
+
+**局域网联机**：服务器启动时会打印类似 `http://192.168.1.23:8000` 的地址；同一 Wi-Fi 下的朋友用这个地址打开即可（Windows 首次运行要在防火墙提示里放行 Node）。
+
+**手机怎么玩**：手机连同一个 Wi-Fi → 手机浏览器打开 `http://<电脑的局域网 IP>:8000`（服务器启动时会打印，例如 `http://10.21.210.81:8000`）→ 一位玩家在电脑上「创建房间」，手机输入房间号「加入房间」（反过来也可以）。手机上点柱子是两段式：**先点选（柱子亮起 + 预览棋子）→ 再点同一根确认落子**。
+
+**必须连同一个 Wi-Fi 吗？** 不一定 —— 现在可以给本机 8000 端口套一个 **tunnelmole 临时公网隧道**，手机用流量 / 别的 Wi-Fi 也能打开这个 https 地址（见下）。最省事仍然是同一 Wi-Fi 直接用 `http://10.21.210.81:8000`。
+
+**临时公网地址（tunnelmole 隧道，不用买云服务器）**：
+```bash
+pnpm dlx tunnelmole 8000      # 会输出 https://xxxx.tunnelmole.net，发到微信/QQ 里点开即可
+```
+本轮已经起好了一个：**<https://grmhv1-ip-59-64-129-247-free.tunnelmole.net/>**（临时，隧道进程结束/本机关机即失效；**重开隧道会换一个新地址**，以终端打印为准）。
+
+tunnelmole 只代理 HTTP、**不支持 WebSocket**。因此客户端加了**自动降级**：WS 连不上（握手失败/5 秒超时）时自动改用 **HTTP 长轮询** —— `POST /api/action` + `GET /api/poll`（长轮询最多挂 20 秒）；服务端把每个 HTTP 客户端包成一个「假 ws」连接对象（`HttpConn`），create / join / move / rematch / leave 的房间逻辑和 WS 完全复用。所以走这种隧道也能正常建房、落子、判胜、离开（`test/http.test.js` 18 项 + `test/tunnel-check.js` 实测）。
+
+⚠️ 这仍是**临时**方案：`node server.js` 和隧道客户端都得一直开着，**电脑关机/休眠/进程退出地址就失效**。它解决的是「不在同一个 Wi-Fi 也能玩 / 微信里点链接能玩」；要真正「电脑关了也能玩」，得把 `server.js` 放到常驻云服务器上。
+
+**手机横过来没反应？** 常见原因：① 手机开了「竖屏锁定 / 方向锁定」（iPhone 控制中心的小锁、安卓下拉里的「自动旋转」关着）→ 关掉再横；② 微信 / QQ 内置浏览器锁了竖屏 → 点游戏中右下角 **「⇄ 横屏全屏」**（会请求全屏并尝试锁定横屏），或右上角「···」→ 在浏览器中打开；③ 页面是旧缓存 → 刷新。
+
+**QQ / 微信里直接点网址能玩吗？** 部分情况可以，但 **微信 / QQ 内置 WebView 的兼容性不可靠**（安卓 X5 内核常缺 WebGL2、甚至 WebGL 被关；也可能是缓存/内核脚本问题）—— 有用户反馈打开是黑屏。已做的处理：① 客户端用 esbuild 打成普通 `<script>` 的 IIFE 包 `public/bundle.js`（**es2015 target**、不依赖 importmap / ES Module），`style.css`、`bundle.js` 都带 `?v=` 版本号破缓存；② 页面内置**启动诊断**（index.html 内联脚本）：脚本报错 / unhandledrejection / 加载 9 秒后仍未启动 / WebGL 初始化失败时，会显示可读的错误 + UA + 「点右上角 ⋯ → 在浏览器中打开」的提示，不再是纯黑屏；③ 进入游戏后如果检测到微信/QQ UA 也会弹一句提示。**若仍黑屏，请把屏幕上显示的错误文字/二维码发我；实在不行就点右上角「···」→「在浏览器中打开」用系统浏览器玩**（不支持 WebGL 的内置浏览器只能这样）。
+
+**电脑关了还能玩吗？** 还不能 —— 服务器（Node + WebSocket/HTTP）和隧道客户端都跑在这台电脑上，电脑关机 / 休眠 / 进程退出后，`10.21.210.81:8000` 和 `*.tunnelmole.net` 两个地址都会失效（网页本身只是客户端）。要真正不依赖这台电脑，得把 `space-connect-four/` 整个目录放到**云服务器 / 支持 Node 的托管平台**上持续运行 `node server.js`（并开放 8000 端口；用平台给的 https 域名或反代）；房间状态在内存里，所以必须是一个常驻 Node 进程（不能放纯静态托管）。
+
+**想要固定网址（云部署）**：见 **[DEPLOY.md](DEPLOY.md)** —— 已备好 `Dockerfile` / `render.yaml` / 分步说明：① **Render.com 免费托管**（GitHub 仓库 → 一键部署 → 固定 `https://xxx.onrender.com`，免费实例 15 分钟无访问会休眠、首次访问要等 20-50 秒唤醒）；② **自己的云服务器**（上传目录 → `npm install --omit=dev && node server.js`，或 `docker build` / `docker run`）；③ Railway / Zeabur / Fly.io / 腾讯云开发 CloudBase 等。部署好之后就可以不用 tunnelmole 临时地址了。
+
+**为什么不做成微信 / 抖音小游戏？** 「平台小游戏」不是把网页改一改就能上：需要 ① 你自己的微信小游戏 / 抖音小游戏开发者账号和 AppID；② 用平台小游戏运行时改造客户端（没有 DOM/BOM，要用平台提供的 canvas/WebGL、触摸、WebSocket 等 API，three.js 需要适配层）；③ 提交审核（微信小游戏还涉及软著等资质）。这些必须在你自己的账号下完成，本地写代码没法替你注册和过审；另外小游戏若要联机对战，同样需要服务器。**折中方案**：把现在的 H5 部署到公网，微信 / 抖音里点链接就能直接玩（体验接近小游戏）；若你之后注册了账号，可以再帮你做小游戏工程适配。
+
+换端口：`PORT=9000 node server.js`（PowerShell: `$env:PORT=9000; node server.js`）。
+
+**改了客户端源码要重新打包**：`node scripts/build-client.js`（或 `npm run build`）→ 重新生成 `public/bundle.js`。`index.html` 实际加载的是 `bundle.js`（`public/game.js` 是源码）。
+
+## 界面截图
+
+| 对局中 | 悬停预览（高亮柱 + 幽灵棋子） |
+| --- | --- |
+| ![对局](docs/screenshots/board.png) | ![悬停](docs/screenshots/hover-preview.png) |
+
+| 中盘 | 获胜：发光 + 自动取景 |
+| --- | --- |
+| ![中盘](docs/screenshots/midgame.png) | ![获胜](docs/screenshots/win.png) |
+
+| 拉远到最大（镜头留在室内） | 俯视（自由俯仰） |
+| --- | --- |
+| ![全景](docs/screenshots/room-overview.png) | ![俯视](docs/screenshots/top-view.png) |
+
+| 手机主页（390×844） | 手机：点柱子选中（第一次点，还没落子） |
+| --- | --- |
+| ![手机主页](docs/screenshots/mobile-home.png) | ![手机选中](docs/screenshots/mobile-selected.png) |
+
+| 手机横屏主页（844×390） | 手机横屏对局 |
+| --- | --- |
+| ![手机横屏主页](docs/screenshots/mobile-home-landscape.png) | ![手机横屏对局](docs/screenshots/mobile-landscape.png) |
+
+| 人机对战（玩家白子已落，电脑已回一手棕子） |
+| --- |
+| ![人机对战](docs/screenshots/solo-game.png) |
+
+## 目录结构
+
+```
+space-connect-four/
+├─ server.js              Node 服务器：静态文件 + WebSocket + 房间 / 回合 / 判胜
+├─ game-logic.js          规则核心：64 格棋盘、76 条获胜直线、重力最低空位、判胜
+├─ ai.js                   人机对战 AI：α-β 迭代加深搜索 + 局面评估 + 走法排序
+├─ public/
+│  ├─ index.html          页面（主菜单 / 等待 / HUD / 结算 / 提示）
+│  ├─ style.css           界面样式
+│  ├─ game.js             Three.js 客户端源码：房间布景、棋盘、棋子、重力、发光、运镜、联网
+│  ├─ bundle.js           打包产物（game.js + three + OrbitControls → 普通脚本，index.html 加载它）
+│  ├─ audio/marble-bounce.mp3  落子「嗒嗒嗒」音效（用户提供录音）
+│  └─ vendor/             本地化的 three.js 0.160 与 OrbitControls（不依赖外网 CDN）
+├─ scripts/build-client.js  esbuild 打包脚本（node scripts/build-client.js）
+├─ test/                  规则测试、联机协议测试、无头 Chrome 端到端测试、手机触屏测试 + 截图
+├─ docs/screenshots/      README 用截图
+├─ Dockerfile / .dockerignore  容器部署（node:20-alpine）
+├─ render.yaml            Render.com Blueprint（免费档）
+├─ DEPLOY.md              部署到公网（固定网址）的分步说明
+├─ package.json
+└─ README.md
+```
+
+## 实现要点
+
+- **服务器权威**：房间、回合、落子合法性、判胜全部由服务器计算；每一步通过 WebSocket 把完整状态广播给两位玩家，客户端不能作弊。
+- **重力**：每根柱子按 `y = 0..3` 找最下面一个空位 `lowestEmpty`。
+- **判胜**：程序枚举 4×4×4 中所有长度为 4 的直线（方向向量 13 个，共 76 条：48 条轴向 + 24 条面对角线 + 4 条体对角线），每次落子后扫描是否被同一方占满。
+- **棋子**：实心 `SphereGeometry` 球珠（半径 0.62，**无穿孔**）—— 柱子从球体内部穿过，从外面看不到孔和柱芯，不会产生"透明"的错觉。表面是程序化木纹 CanvasTexture（白方浅木 / 棕方深胡桃木），`MeshStandardMaterial` 哑光漫反射（roughness 0.82–0.85、metalness 0、没有 clearcoat），白方更白、棕方更棕。层距 1.23（略小于球直径 1.24 → 上下棋子贴合无缝）；柱高 5.0（满柱时只露出柱顶的小圆帽）。
+- **棋子同步**：客户端对比服务器棋盘 diff，新出现的格子在柱顶生成棋子，用重力加速度（g=26，子步积分）自由落体到该层的静止高度，再小反弹一次。
+- **房间布景**：全部在客户端用 Three.js 几何体 + CanvasTexture 程序化搭建（38×38×18.8，木地板 / 地毯 / 墙纸 / 护墙板 / 书架与书 / 挂画照片墙 / 挂钟 / 窗户与窗帘 / 盆栽），无外部贴图资源（房间没有门）。桌面是棕色木纹 + clearcoat 的桌子，有桌腿和围裙。四面墙上都挂有画。**地板木纹贴图放大**：平铺 5×5 → 3×3（木板更宽、更舒展）；**地板平面扩到 114×114（房间的 3 倍）**，贴图平铺同步 9×9 保持木板大小 —— 宽屏 / 拉远视角时屏幕下角不再露出地板边界的黑色背景。
+- **镜头留室内的动态最远距离**：`applyCameraLimits()` 每帧按当前方位角计算 `controls.maxDistance = min(MAX_ZOOM, (ROOM_HALF-0.45) * dist / horiz)` —— 镜头水平投影不超过墙面，因此墙永远不需要隐藏，也不会露出黑角（拉远时镜头会自动停在墙内）。`updateWallVisibility()` 作为保险仍然保留：真越过某面墙（阈值 0.35）时隐藏该墙组。天花板是单面材质，镜头升到其上方时自动被背面剔除。
+- **灯光**：主光是一盏**固定方向**的 `DirectionalLight`（平行光，强度 2.5，2048 阴影贴图，正交阴影相机 ±12），光源固定在 `(18, 24, -12)` —— 右侧 +X 墙窗户一侧的上方（仰角约 46°），方向斜穿棋盘（带明显 z 分量，不与任何一排四柱组成的面平行）；方向固定，不随视角变化。`HemisphereLight(1.25)` + `AmbientLight(0.24)` + 窗外天光（DirectionalLight 1.0）+ 两盏高处暖色补光提亮，曝光 1.18。原天花板吊灯模型与 SpotLight 已删除（会挡转动视角）。
+- **PCSS 软阴影**：运行时替换 `THREE.ShaderChunk.shadowmap_pars_fragment` 里的 `getShadow()` —— 先 16 点搜索遮挡物平均深度，再按「接收点到遮挡物的距离」把模糊半径从 1.5 放大到 12 texel（24 点 PCF），并用 `mix(shadow, 1.0, clamp(receiverDist*4.0, 0, 0.3))` 让越远的影子越淡：贴着柱根的影子较实，往外、越远越柔越浅。URL 加 `?nopcss` 可关闭该补丁做对比。
+- **胜利运镜**：围绕获胜线中心评估候选机位 = 36 个方位角 × 3 档仰角（0.22 / 0.38 / 0.62）：
+  ① **如果 4 颗棋都在某个外表面上（x=0/3 或 z=0/3；角落竖线算两个面）→ 只从该外表面的外侧正面看**（以前 36 个方位同分、靠浮点误差随机选，会跑到背面被别的柱子挡住）；
+  ② 4 颗棋心的视线不能被别的棋子 / 柱子挡住；③ 视线尽量垂直于连线（`align` 小 → 不透视缩短；体对角线时就等于**正对它所在的对角面**）；④ 距离按视野算并受房间边界约束；⑤ 仰角轻微偏好 0.38；
+  ⑥ **穿透层数 `depth`**：线在中间层（z=1/2 或 x=1/2）时，从较近的一侧看（只穿 1 层柱子，而不是 2 层）—— `depth = |hx|·(hx>0 ? 3−cx : cx) + |hz|·(hz>0 ? 3−cz : cz)`（cx/cz 是连线中心的格坐标）。
+  评分：`blocked*100 + 外表面偏差*70 + depth*25 + align*55 + 距离差*3 + 仰角偏差*25`。视线中心略下移留出结算面板空间，缓动用 easeInOutCubic。
+- **发光**：获胜的 4 枚棋子设置金色 emissive 并按正弦脉冲闪烁（同时轻微缩放），另加一条穿过 4 个圆心的金色连线。
+- **相机安全**：`maxPolarAngle < 90°` 保证镜头不低于目标（不会看到桌面下）；不限制最小俯仰角（自由转动）；平移目标被 clamp 在棋盘附近；缩放距离限制在 13.5–32。房间放大后默认视角的旋转半径（约 16.9）小于半边长 19，正常旋转不会越墙。
+- **视角**：OrbitControls（带阻尼）支持旋转 / 缩放 / 平移 / 重置。首页待机时缓慢自动旋转。
+- **房间**：5 位房间号（去掉易混淆的 I/O/0/1）。2 人满员即开局；「再来一局」交换先手；一方离开/断线会通知另一方并自动回首页。
+- **人机 AI（`ai.js`）**：α-β 迭代加深搜索（默认最多 6 ply、时间预算 650ms）；走法排序（一步能赢最前 → 按走后局面评估）；叶节点评估 = 76 条获胜线中「只属于自己」的潜在价值（3 子 60 / 2 子 8 / 1 子 1）+ 硬规则：一步能赢就赢、对手一步能赢必挡、满盘判和。服务端 `handleSolo()` 建房 = 玩家（index 0 白）+ 假 ws 的电脑（index 1 棕）；电脑走子复用 `handleMove`，`scheduleAiMove()` 延迟 0.45–0.8s 后调用 `chooseAiMove()`。实测：对随机 12/12 胜、对「一步贪心」6/6 胜（`test/ai.test.js`）。
+
+## WebSocket 协议（`/ws`）
+
+| 方向 | 消息 |
+| --- | --- |
+| 客户端 → 服务器 | `{type:'create', name}` · `{type:'join', code, name}` · `{type:'solo', name}`（人机对战） · `{type:'move', x, z}` · `{type:'rematch'}` · `{type:'leave'}` |
+| 服务器 → 客户端 | `{type:'assigned', code, playerIndex, name}` · `{type:'state', code, solo, status, players, board, turn, starter, winner, winLine, moveCount, lastMove}` · `{type:'error', message}` · `{type:'opponentLeft'}` |
+
+`board` 是长度 64 的数组，索引 `x + 4*z + 16*y`；0 空、1 白、2 棕。
+
+### HTTP 长轮询传输（`/api/action` + `/api/poll`，WS 不可用时自动降级）
+
+有些隧道（tunnelmole 等）只代理 HTTP、不支持 WebSocket。客户端 `connect()` 握手失败（或 5 秒超时）后调用 `tryHttpFallback()`：
+
+- `POST /api/action`：body `{id, type, ...}`（消息体与 WS 相同，多一个客户端随机 id），返回 `{messages:[...]}`；
+- `GET /api/poll?id=...`：长轮询，最多挂 20 秒，有新消息立即返回同一格式；
+- 服务端 `HttpConn`（`readyState = 1` + `send()` 入队）伪装成 ws 对象，复用 `dispatch()` 里同一套 create / join / move / rematch / leave 逻辑；60 秒没轮询的 HTTP 连接按掉线清理；页面关闭时 `sendBeacon` 发 `leave`。
+- URL 加 `?http` 可强制 HTTP 传输（调试/测试用）；`window.__scf.getDebug().transport` 会显示 `'ws'` 或 `'http'`。
+
+## 测试
+
+```bash
+node test/logic.test.js     # 规则：76 条线、四连判胜、重力
+node test/ws.test.js        # 联机协议端到端（自启临时端口服务器，两位模拟玩家）
+node test/browser.test.js   # 无头 Chrome + CDP 双标签页完整对局（28 项断言，带截图）
+node test/mobile.test.js    # 手机触屏测试：竖屏 390×844 → 横屏 844×390，触屏两段式落子 + 横竖屏适配（23 项）
+node test/http.test.js      # HTTP 轮询传输协议 + WS 失败自动降级（18 项）
+node test/picking.test.js   # 低视角柱子拾取精准度：点柱顶必须命中该柱（17 项）
+node test/winview.test.js   # 获胜取景：外表面线从外侧看 / 中间层从少穿一层的一侧看 / 体对角线正对对角面（73 项）
+node test/ai.test.js        # 人机 AI：一步赢/必挡/合法性 + 对随机 & 一步贪心对手全胜（9 项）
+node test/solo.test.js      # 人机对战：solo 建房 → 玩家落子 → 电脑应手（WS 12 项 + 浏览器 6 项 = 18 项）
+node test/shot.js           # 视觉检查：自动对弈到获胜 + 缩放/低角度截图（test/shots-visual/）
+node test/tunnel-check.js <公网地址>  # 用无头 Chrome 走公网隧道跑一遍（需先起隧道）
+```
+
+- `browser.test.js` 需要本机安装 Chrome（或 Edge），使用临时端口 8124 / 9334，截图写到 `test/shots/`。
+  在受限沙箱中可能无法启动 Chrome（Mojo 命名管道被拒），需要在正常权限下运行。
+  无头 Chrome 会冻结后台标签页的 rAF：测试里用 `Page.bringToFront` 让被操作的页面成为前台。
+- `ws.test.js` 使用临时端口 8123；`logic.test.js` 不开端口。
+- `shot.js` 使用临时端口 8129 / 9337。
+- `mobile.test.js` 使用临时端口 8131 / 9339，截图写到 `test/shots-mobile/`。
+- `http.test.js` 使用临时端口 8133 / 9340；`tunnel-check.js` 使用本机 8000 服务器 + 9341。
+- `picking.test.js` 使用临时端口 8135 / 9342；`winview.test.js` 使用 8139 / 9346（截图 `test/shots-visual/winview-z0.png`）。
+- `ai.test.js` 不开端口；`solo.test.js` 使用临时端口 8141 / 9349（截图 `test/shots-visual/solo-game.png`）。
+
+## 调试钩子
+
+`window.__scf` 提供只读的调试/自动测试接口（`getState()`、`getMyIndex()`、`getCamera()`、`findColumnPoint(x,z)` 等），不影响正常游玩。

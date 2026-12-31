@@ -1,0 +1,13 @@
+# Render.com Blueprint：New → Blueprint → 选这个仓库，自动按下面配置部署
+# 免费档即可（15 分钟无访问会休眠，再次打开需要 ~20-50 秒唤醒）
+services:
+  - type: web
+    name: space-connect-four
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
