@@ -78,7 +78,8 @@ async function main() {
     ok(st.turn === 0, '电脑落子后回到玩家回合');
     ok(st.board.filter((v) => v === 1).length === 1 && st.board.filter((v) => v === 2).length === 1, '棋盘上 1 白 1 棕');
     ok(st.lastMove && st.lastMove.player === 1, 'lastMove 是电脑（player 1）');
-    ok(Date.now() - t0 < 5000, `电脑应手耗时 ${Date.now() - t0}ms（含 0.45~0.8s 思考延迟）`);
+    const elapsed = Date.now() - t0;
+    ok(elapsed >= 1200 && elapsed < 6000, `电脑思考 ${elapsed}ms 才落子（1.45~2.8s 延迟 + 搜索，不是秒下）`);
 
     // 未结束时 rematch → error
     ws.send(JSON.stringify({ type: 'rematch' }));
