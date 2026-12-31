@@ -17,7 +17,13 @@
 - **获胜**：横线、竖线、面对角线、体对角线 —— 四子连成一线即胜。
 - **落子**：点击柱子（不用选层，重力决定层）。鼠标悬停时会高亮柱子，并在落点显示半透明预览棋子。**手机（触屏）是两段式：先点一下柱子 → 柱子亮起并显示落点预览；再点同一根亮着的柱子 → 确定落子**。点别的柱子可改选，点空白取消。
 - **柱子拾取（防选错）**：不再用「半径 0.95、高 7.6 的隐形大圆柱」做热区（低视角时它会盖住后排柱顶 → 永远选到前面一根）。现在先对**真实可见几何体**做 raycast（柱身 r=0.16 / 柱帽 / 柱脚 / 棋子），没打中时再用**柱顶屏幕距离兜底**：鼠标 28px / 触屏 46px，且要求该柱顶从镜头看没被挡住。低视角下点哪根柱顶就选中哪根（`test/picking.test.js`）。
-- **手机**：**点「创建房间 / 加入房间」进房时尝试全屏 + 锁定横屏**（`requestMobileLandscape()`，必须在点击手势里调用；先立即 `lock('landscape')` 一次，fullscreen 成功后再锁一次 — 兼容不同浏览器的时序要求）。不支持的浏览器（如夸克 / iPhone Safari）会静默失败，**进对局后会提示一次**「点右下角「⇄ 横屏全屏」或开自动旋转」；手动按钮会 toast 失败原因。竖屏 / 横屏都会自动适配：竖屏 fov 自动加大（45° → 最多约 78°）让棋盘完整入画；横屏回到 45° 并启用紧凑的主菜单布局。旋转检测做了多重保险：`resize` + `orientationchange` + `screen.orientation.change` + `visualViewport.resize`，并在每帧对比视口尺寸兜底。单指拖动旋转，双指缩放 / 平移。
+- **手机**：**进对局自动横屏**（`requestMobileLandscape()`，必须在点击手势里调用）：
+  ① `index.html` 里放了 X5 / UC 私有 meta（`x5-orientation` / `screen-orientation` / `x5-fullscreen` / `full-screen`）—— 微信 / QQ / 夸克等国产内核只认这些；
+  ② 标准路径：`requestFullscreen`（documentElement → body，标准名 + webkit/moz 前缀）→ `screen.orientation.lock('landscape')`；在点击手势里立即锁一次，fullscreen 成功 / `fullscreenchange` 事件到来时再补锁（微信 XWEB 里 promise 有时不兑现）；最多等 1.2s，用 `matchMedia('(orientation: landscape)')` 验证**真的**横过来了才报成功（`innerWidth` / `orientation.type` 在微信里不可靠）；
+  ③ 进对局后第一次触屏落子（新的用户手势）会再试一次自动横屏（只试一次）；
+  ④ 失败时给出可操作提示：普通浏览器「打开手机自动旋转后横过来 / 点右下角『⇄ 横屏全屏』」；微信里提示「我 → 设置 → 通用 → 开启『横屏模式』再把手机横过来；或点右上角 ··· → 在浏览器中打开」。
+  不支持的浏览器（iPhone Safari、部分微信）静默失败不报错。竖屏 / 横屏都会自动适配：竖屏 fov 自动加大（45° → 最多约 78°）让棋盘完整入画；横屏回到 45° 并启用紧凑的主菜单布局。旋转检测做了多重保险：`resize` + `orientationchange` + `screen.orientation.change` + `visualViewport.resize`，并在每帧对比视口尺寸兜底。单指拖动旋转，双指缩放 / 平移。
+  **微信里为什么横不了**：安卓微信 App 默认锁竖屏 —— 需要到 微信「我 → 设置 → 通用 → 横屏模式」打开开关；iOS 微信不允许网页旋转，只能点右上角「··· → 在浏览器中打开」。
 - **落子音效**：棋子第一次碰到桌面时 `playMarbleBounce()` 播放真实录音 **`public/audio/marble-bounce.mp3`**（用户提供的「弹珠桌面弹跳_嗒嗒嗒片段」，13.5 KB；用 `Audio` 元素，`currentTime=0` 重播）。胜利音仍用 WebAudio 合成（`playWinChime()`）。
 - **画质**：统一高画质（dpr ≤ 2、2048 阴影、PCSS）—— 曾尝试给手机 / 安卓微信 QQ 降画质（dpr 1、关阴影、`?lowfx`）但手机观感太差，已全部撤回。`?nopcss` 仍可关 PCSS 做对比。**客户端错误上报**保留：`window.error` / `unhandledrejection` / `webglcontextlost` 会 `POST /api/client-error` → 服务器日志 `[client-error] …`（`GET /api/client-errors` 最近 40 条）；丢上下文时只上报，不再自动刷新 / 降画质。
 - **视角**：左键拖动旋转 · 滚轮缩放 · 右键拖动平移 · 右下角「重置视角」。俯仰可以**自由转动**（平视 ↔ 俯视，没有天花板角度限制）；最低只能到水平面（看不到桌子底下）。**缩放最远距离按当前方位角动态限制，保证镜头始终留在房间内**（水平位置不越过墙面，留 0.45 余量）—— 墙不会被隐藏、也不会出现黑角。默认方位下最远约 20.3（缩放范围 13.5–20.3）；把镜头抬高成俯视时可以拉得更远（最多 32）。天花板单面：镜头升到其上方时背面被剔除（俯视能看到房间）。
@@ -61,7 +67,7 @@ tunnelmole 只代理 HTTP、**不支持 WebSocket**。因此客户端加了**自
 
 ⚠️ 这仍是**临时**方案：`node server.js` 和隧道客户端都得一直开着，**电脑关机/休眠/进程退出地址就失效**。它解决的是「不在同一个 Wi-Fi 也能玩 / 微信里点链接能玩」；要真正「电脑关了也能玩」，得把 `server.js` 放到常驻云服务器上。
 
-**手机横过来没反应？** 常见原因：① 手机开了「竖屏锁定 / 方向锁定」（iPhone 控制中心的小锁、安卓下拉里的「自动旋转」关着）→ 关掉再横；② 微信 / QQ 内置浏览器锁了竖屏 → 点游戏中右下角 **「⇄ 横屏全屏」**（会请求全屏并尝试锁定横屏），或右上角「···」→ 在浏览器中打开；③ 页面是旧缓存 → 刷新。
+**手机横过来没反应 / 微信里横不了？** ① 手机开了「竖屏锁定 / 自动旋转关着」→ 打开系统「自动旋转」；② **安卓微信默认锁竖屏**：到 微信「我 → 设置 → 通用 → 横屏模式」打开开关，再把手机横过来；或点右上角「··· → 在浏览器中打开」；③ 夸克等浏览器可能默认关着「全屏显示」（设置里找）或「适应屏幕」→ 打开后再点游戏右下角 **「⇄ 横屏全屏」**；④ 页面是旧缓存 → 刷新。进房时页面会自动尝试全屏 + 锁横屏，失败会 toast 告诉你该怎么做（浏览器不支持时静默，不报错）。
 
 **QQ / 微信里直接点网址能玩吗？** 部分情况可以，但 **微信 / QQ 内置 WebView 的兼容性不可靠**（安卓 X5 内核常缺 WebGL2、甚至 WebGL 被关；也可能是缓存/内核脚本问题）—— 有用户反馈打开是黑屏。已做的处理：① 客户端用 esbuild 打成普通 `<script>` 的 IIFE 包 `public/bundle.js`（**es2015 target**、不依赖 importmap / ES Module），`style.css`、`bundle.js` 都带 `?v=` 版本号破缓存；② 页面内置**启动诊断**（index.html 内联脚本）：脚本报错 / unhandledrejection / 加载 9 秒后仍未启动 / WebGL 初始化失败时，会显示可读的错误 + UA + 「点右上角 ⋯ → 在浏览器中打开」的提示，不再是纯黑屏；③ 进入游戏后如果检测到微信/QQ UA 也会弹一句提示。**若仍黑屏，请把屏幕上显示的错误文字/二维码发我；实在不行就点右上角「···」→「在浏览器中打开」用系统浏览器玩**（不支持 WebGL 的内置浏览器只能这样）。
 
@@ -172,6 +178,7 @@ node test/logic.test.js     # 规则：76 条线、四连判胜、重力
 node test/ws.test.js        # 联机协议端到端（自启临时端口服务器，两位模拟玩家）
 node test/browser.test.js   # 无头 Chrome + CDP 双标签页完整对局（28 项断言，带截图）
 node test/mobile.test.js    # 手机触屏测试：竖屏 390×844 → 横屏 844×390，触屏两段式落子 + 横竖屏适配（23 项）
+node test/rotate.test.js    # 手机端进房自动横屏：私有 meta、fullscreen+lock、matchMedia 验证、失败提示、触屏重试、微信 UA（32 项）
 node test/http.test.js      # HTTP 轮询传输协议 + WS 失败自动降级（18 项）
 node test/picking.test.js   # 低视角柱子拾取精准度：点柱顶必须命中该柱（17 项）
 node test/winview.test.js   # 获胜取景：外表面线从外侧看 / 中间层从少穿一层的一侧看 / 体对角线正对对角面（73 项）
@@ -188,6 +195,7 @@ node test/tunnel-check.js <公网地址>  # 用无头 Chrome 走公网隧道跑�
 - `ws.test.js` 使用临时端口 8123；`logic.test.js` 不开端口。
 - `shot.js` 使用临时端口 8129 / 9337。
 - `mobile.test.js` 使用临时端口 8131 / 9339，截图写到 `test/shots-mobile/`。
+- `rotate.test.js` 使用临时端口 8147 / 9352（无头手机模拟；stub fullscreen/lock 模拟成功，不依赖真机）。
 - `result-mobile.test.js` 使用临时端口 8143 / 9350（截图 `test/shots-mobile/08-result-portrait.png`、`09-result-landscape.png`）。
 - `http.test.js` 使用临时端口 8133 / 9340；`tunnel-check.js` 使用本机 8000 服务器 + 9341。
 - `picking.test.js` 使用临时端口 8135 / 9342；`winview.test.js` 使用 8139 / 9346（截图 `test/shots-visual/winview-z0.png`）。
