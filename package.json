@@ -14,7 +14,8 @@
     "test:picking": "node test/picking.test.js",
     "test:winview": "node test/winview.test.js",
     "test:ai": "node test/ai.test.js",
-    "test:solo": "node test/solo.test.js"
+    "test:solo": "node test/solo.test.js",
+    "test:result-mobile": "node test/result-mobile.test.js"
   },
   "engines": {
     "node": ">=18"
