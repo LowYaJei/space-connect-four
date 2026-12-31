@@ -47,6 +47,25 @@ public/    （含 bundle.js / vendor / audio / style.css / index.html）
 - **免费实例 15 分钟没人访问会休眠**：下次有人打开要等 20～50 秒唤醒（页面转圈，等着就行）
 - 之后改代码 → push 到 GitHub → Render 自动重新部署
 - 只要没人往这个服务打太多请求，免费档够用
+- ⚠️ **Render 注册时可能要求绑定信用卡做身份验证**（页面上叫 Add Card，会做 $1 临时授权、不是扣费）。
+  没有信用卡就走下面的 **方案 A2：Zeabur**（官方写明无需绑卡）或 **方案 B2：腾讯云轻量**（微信/支付宝付款）。
+
+---
+
+## 方案 A2：Zeabur —— 无需信用卡（Render 要绑卡时的首选替代）
+
+> Zeabur 的 Free Plan 官方写明「**无需绑定信用卡，注册即可开始部署**」，中文界面、国内访问相对友好。
+> 免费服务在一段时间没人访问后会休眠，**下次请求自动唤醒**（冷启动几十秒）。
+
+1. 打开 <https://zeabur.com> → **Sign in with GitHub**（LowYaJei）
+2. Dashboard → **Create Project**（名字随意，如 space-connect-four），地区按提示选
+3. 项目里 → **Add Service** → **Git** → 授权 GitHub → 选 `LowYaJei/space-connect-four`
+4. 部署：仓库里有 `Dockerfile`，Zeabur 会自动用 Docker 构建；也可以选 Node.js 运行时
+   - 需要填端口/网络时填 **8000**（`server.js` 读 `process.env.PORT`，默认 8000）
+5. 部署完成后：服务 → **Networking / 域名** → **Generate Domain** → 得到 `https://xxx.zeabur.app`
+6. 验证：打开 `https://<域名>/health` → `{"ok":true,...}`，再打开首页玩
+
+> 免费计划有每月用量/休眠等限制（以 Zeabur 页面为准），个人玩够用。
 
 ---
 
