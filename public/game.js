@@ -1630,9 +1630,11 @@ function onState(st) {
         showToast(
           IS_WECHAT
             ? '微信里横屏：先到微信「我 → 设置 → 通用」开启「横屏模式」再把手机横过来；或点右上角 ··· → 在浏览器中打开'
-            : '横屏体验更好：点右下角「⇄ 横屏全屏」，或打开手机「自动旋转」后把手机横过来',
+            : IS_QUARK
+              ? '夸克：设置里打开「全屏显示」后可自动横屏；也可点右下角「⇄ 横屏全屏」，或开「自动旋转」把手机横过来'
+              : '横屏体验更好：点右下角「⇄ 横屏全屏」，或打开手机「自动旋转」后把手机横过来',
           'ok',
-          IS_WECHAT ? 5200 : 4200
+          (IS_WECHAT || IS_QUARK) ? 5200 : 4200
         );
       }
     }, 900);
@@ -1899,6 +1901,7 @@ let landscapeAttempt = null;   // 最近一次「尝试横屏」的结果（wind
 let landscapeTouchRetry = false; // 进对局后第一次触屏落子时再试一次（用完即止）
 const IS_WECHAT = /MicroMessenger/i.test(UA_STR);
 const IS_QQ = /QQ\//i.test(UA_STR);
+const IS_QUARK = /Quark/i.test(UA_STR);
 
 /** 现在到底是不是横屏。matchMedia 比 innerWidth 可靠（微信里 innerWidth 会滞后；orientation.type 也不可信）。 */
 function isLandscapeNow() {
@@ -1907,6 +1910,7 @@ function isLandscapeNow() {
 }
 
 const ROTATE_TIP_WECHAT = '微信里不能自动横屏：请到微信「我 → 设置 → 通用」开启「横屏模式」再把手机横过来；或点右上角 ··· → 在浏览器中打开';
+const ROTATE_TIP_QUARK = '夸克浏览器：请到 设置 里打开「全屏显示」后再点「⇄ 横屏全屏」；也可打开手机「自动旋转」后把手机横过来';
 const ROTATE_TIP_OTHER = '这个浏览器不允许自动横屏：请打开手机「自动旋转」后把手机横过来（或用 Chrome 等系统浏览器）';
 
 /**
@@ -2005,6 +2009,7 @@ async function requestMobileLandscape(feedback = false) {
   if (feedback) {
     if (diag.rotated) showToast('已横屏全屏 ✓', 'ok', 2000);
     else if (IS_WECHAT) showToast(ROTATE_TIP_WECHAT, 'ok', 5200);
+    else if (IS_QUARK) showToast(ROTATE_TIP_QUARK, 'ok', 5200);
     else if (diag.fullscreen) showToast('已全屏，但此浏览器锁不了横屏：请打开手机「自动旋转」后把手机横过来', 'ok', 4200);
     else showToast(ROTATE_TIP_OTHER, 'ok', 4200);
   }
@@ -2158,6 +2163,7 @@ window.__scf = {
     transport: usingHttp ? 'http' : 'ws',
     landscape: isLandscapeNow(),
     wechat: IS_WECHAT,
+    quark: IS_QUARK,
     rotate: landscapeAttempt,
   }),
   getFalling: () => falling.map((f) => ({
