@@ -34,7 +34,10 @@ const DEFAULT_CAM_TARGET = new THREE.Vector3(0, 2.4, 0);
 const MIN_ZOOM = 13.5;   // 最近只到「看清半张棋盘」，不允许贴脸
 const MAX_ZOOM = 32;     // 最远能把整间房收进画面
 
-const COL_GLOW = 0xffc247;
+const COL_GLOW = 0xffc247;        // 白方获胜：暖金色发光
+const COL_GLOW_BROWN = 0x8a4b22;  // 棕方获胜：用和木色一样的棕色发光（保持棕色，别被金色染成和白色一样）
+const LINE_GLOW = 0xffd470;       // 白方获胜连线：金色
+const LINE_GLOW_BROWN = 0xd98a3a; // 棕方获胜连线：棕金色
 const COARSE_POINTER = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
 let lastVW = 0; // 上一次视口尺寸：万一浏览器旋转时不发 resize，也在 animate 里兜底检测
 let lastVH = 0;
@@ -980,8 +983,10 @@ function updateFalling(dt) {
 /* ============================================================
    获胜特效：发光 + 自动取景
    ============================================================ */
-function startGlow(line) {
+function startGlow(line, winner) {
   clearWinFx();
+  const brownWin = winner === 1;
+  const glowHex = brownWin ? COL_GLOW_BROWN : COL_GLOW;
   const meshes = [];
   const pts = [];
 
@@ -989,18 +994,18 @@ function startGlow(line) {
     const mesh = pieceMeshes.get(idx(x, y, z));
     if (mesh) {
       meshes.push(mesh);
-      mesh.material.emissive.setHex(COL_GLOW);
+      mesh.material.emissive.setHex(glowHex);
       mesh.material.emissiveIntensity = 0.8;
     }
     pts.push(new THREE.Vector3(wx(x), restY(y), wz(z)));
   }
 
   const geo = new THREE.BufferGeometry().setFromPoints(pts);
-  const mat = new THREE.LineBasicMaterial({ color: 0xffd470, transparent: true, opacity: 0.75 });
+  const mat = new THREE.LineBasicMaterial({ color: brownWin ? LINE_GLOW_BROWN : LINE_GLOW, transparent: true, opacity: 0.75 });
   glowLine = new THREE.Line(geo, mat);
   scene.add(glowLine);
 
-  winGlow = { meshes, line: glowLine, start: performance.now() };
+  winGlow = { meshes, line: glowLine, start: performance.now(), winner, glowHex, brownWin };
 }
 
 function clearWinFx() {
@@ -1032,7 +1037,8 @@ function updateGlow(now) {
   const t = (now - winGlow.start) / 1000;
   const pulse = 0.5 + 0.5 * Math.sin(t * 4.4);
   for (const m of winGlow.meshes) {
-    m.material.emissiveIntensity = 0.75 + pulse * 1.5;
+    // 棕方：发光弱很多、偏暖棕 —— 保持棕色，只是「亮起来闪」；白方维持原样金色
+    m.material.emissiveIntensity = winGlow.brownWin ? 0.2 + pulse * 0.8 : 0.75 + pulse * 1.5;
     m.scale.setScalar(1 + 0.05 * pulse);
   }
   if (winGlow.line) winGlow.line.material.opacity = 0.45 + pulse * 0.5;
@@ -1663,7 +1669,7 @@ function lineTypeName(line) {
 }
 
 function presentWin(st) {
-  startGlow(st.winLine);
+  startGlow(st.winLine, st.winner);
   const view = computeWinView(st.winLine);
   // 获胜取景可能比平时允许的最近距离更近一点：临时放宽 minDistance
   controls.minDistance = Math.min(MIN_ZOOM, view.dist - 0.05);
@@ -2165,6 +2171,15 @@ window.__scf = {
     wechat: IS_WECHAT,
     quark: IS_QUARK,
     rotate: landscapeAttempt,
+    winGlow: winGlow ? {
+      winner: winGlow.winner,
+      brownWin: winGlow.brownWin,
+      glowHex: winGlow.glowHex,
+      lineHex: winGlow.line ? winGlow.line.material.color.getHex() : null,
+      count: winGlow.meshes.length,
+      emissiveHex: winGlow.meshes.map((m) => m.material.emissive.getHex()),
+      intensity: winGlow.meshes.map((m) => +m.material.emissiveIntensity.toFixed(3)),
+    } : null,
   }),
   getFalling: () => falling.map((f) => ({
     y: +f.mesh.position.y.toFixed(3),
