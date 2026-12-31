@@ -403,7 +403,8 @@ function handleSolo(ws, msg) {
 function scheduleAiMove(room) {
   if (!room.solo || room.aiTimer) return;
   if (room.status !== 'playing' || room.turn !== 1) return;
-  const delay = 450 + Math.floor(Math.random() * 350); // 像在思考
+  // 像在思考：1.45~2.8s 延迟（原来 0.45~0.8s，再多想 1~2 秒，别秒下）
+  const delay = 1450 + Math.floor(Math.random() * 1350);
   room.aiTimer = setTimeout(() => {
     room.aiTimer = null;
     if (rooms.get(room.code) !== room) return;
