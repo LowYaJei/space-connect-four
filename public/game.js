@@ -1329,6 +1329,7 @@ function handleClick(e) {
 
 /** 触屏点击（两段式）：第一次点柱子 → 选中高亮；再点同一根亮着的柱子 → 才落子 */
 function handleTouchTap(e) {
+  retryLandscapeOnTouch(); // 进对局后第一次触屏：这是新的用户手势，再试一次自动横屏
   if (!canPlayNow()) return;
   const col = pickColumn(e);
   if (!col) { setHover(null); refreshHud(); return; }
@@ -1625,8 +1626,14 @@ function onState(st) {
   if (!landscapeHintShown && IS_MOBILE && window.innerHeight > window.innerWidth) {
     landscapeHintShown = true;
     setTimeout(() => {
-      if (window.innerHeight > window.innerWidth) {
-        showToast('横屏体验更好：点右下角「⇄ 横屏全屏」，或打开「自动旋转」后把手机横过来', 'ok');
+      if (!isLandscapeNow()) {
+        showToast(
+          IS_WECHAT
+            ? '微信里横屏：先到微信「我 → 设置 → 通用」开启「横屏模式」再把手机横过来；或点右上角 ··· → 在浏览器中打开'
+            : '横屏体验更好：点右下角「⇄ 横屏全屏」，或打开手机「自动旋转」后把手机横过来',
+          'ok',
+          IS_WECHAT ? 5200 : 4200
+        );
       }
     }, 900);
   }
@@ -1738,11 +1745,11 @@ function refreshHud() {
   }
 }
 
-function showToast(msg, kind = 'error') {
+function showToast(msg, kind = 'error', ms = 2800) {
   dom.toast.textContent = msg;
   dom.toast.className = 'toast' + (kind === 'ok' ? ' ok' : '');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => dom.toast.classList.add('hidden'), 2800);
+  toastTimer = setTimeout(() => dom.toast.classList.add('hidden'), ms);
 }
 
 function showConnLost() {
@@ -1888,49 +1895,128 @@ function bindUi() {
 }
 
 let landscapeHintShown = false;
+let landscapeAttempt = null;   // 最近一次「尝试横屏」的结果（window.__scf.getDebug().rotate）
+let landscapeTouchRetry = false; // 进对局后第一次触屏落子时再试一次（用完即止）
+const IS_WECHAT = /MicroMessenger/i.test(UA_STR);
+const IS_QQ = /QQ\//i.test(UA_STR);
 
-/** 手机：请求全屏 + 锁定横屏。必须在用户点击手势里调用；不支持的浏览器静默失败。 */
+/** 现在到底是不是横屏。matchMedia 比 innerWidth 可靠（微信里 innerWidth 会滞后；orientation.type 也不可信）。 */
+function isLandscapeNow() {
+  try { return window.matchMedia('(orientation: landscape)').matches; }
+  catch { return window.innerWidth > window.innerHeight; }
+}
+
+const ROTATE_TIP_WECHAT = '微信里不能自动横屏：请到微信「我 → 设置 → 通用」开启「横屏模式」再把手机横过来；或点右上角 ··· → 在浏览器中打开';
+const ROTATE_TIP_OTHER = '这个浏览器不允许自动横屏：请打开手机「自动旋转」后把手机横过来（或用 Chrome 等系统浏览器）';
+
+/**
+ * 手机：请求全屏 + 锁定横屏。必须在用户点击手势里调用；不支持的浏览器静默失败。
+ *  - 微信 / QQ / UC 等国产内核只认 index.html 里的私有 meta（x5-orientation / screen-orientation），标准 API 常不可用；
+ *  - requestFullscreen 的 promise 在微信 XWEB 里有时不兑现 → 同时监听 fullscreenchange 补一次 lock；
+ *  - 全屏失败时回落 document.body、再试 webkit / moz 前缀；
+ *  - 「到底有没有横过来」用 matchMedia('(orientation: landscape)') 验证 —— 全屏成功不代表横过来了。
+ */
 async function requestMobileLandscape(feedback = false) {
-  if (!IS_MOBILE && !feedback) return;
-  let locked = false;
-  let fsOk = false;
-  const tryLock = async () => {
+  if (!IS_MOBILE && !feedback) return false;
+  if (isLandscapeNow()) {
+    if (feedback) showToast('已经是横屏了', 'ok', 1800);
+    return true;
+  }
+  let so = null;
+  try { so = (window.screen && screen.orientation) || null; } catch { /* ignore */ }
+  const diag = {
+    at: Date.now(),
+    feedback,
+    fsSupported: false,
+    lockSupported: !!(so && typeof so.lock === 'function') || typeof screen.lockOrientation === 'function' || typeof screen.mozLockOrientation === 'function',
+    fullscreen: !!(document.fullscreenElement || document.webkitFullscreenElement),
+    lockCalls: 0,
+    lockErrors: [],
+    fsError: '',
+    rotated: false,
+    ms: 0,
+  };
+  landscapeAttempt = diag;
+
+  const lockOnce = () => {
+    diag.lockCalls++;
     try {
-      if (screen.orientation && screen.orientation.lock) {
-        await screen.orientation.lock('landscape');
-        locked = true;
+      if (so && typeof so.lock === 'function') {
+        const p = so.lock('landscape');
+        if (p && typeof p.then === 'function') {
+          p.then(() => { diag.lockResolved = true; }, (e) => {
+            if (diag.lockErrors.length < 4) diag.lockErrors.push((e && e.name) || 'reject');
+          });
+        }
         return true;
       }
-      if (screen.lockOrientation) { screen.lockOrientation('landscape'); locked = true; return true; }
-      if (screen.mozLockOrientation) { screen.mozLockOrientation('landscape'); locked = true; return true; }
-    } catch { /* 锁横屏可能不被允许 */ }
+      if (typeof screen.lockOrientation === 'function') { screen.lockOrientation('landscape'); return true; }
+      if (typeof screen.mozLockOrientation === 'function') { screen.mozLockOrientation('landscape'); return true; }
+    } catch (e) {
+      if (diag.lockErrors.length < 4) diag.lockErrors.push((e && e.name) || 'throw');
+    }
     return false;
   };
+
+  // 微信 XWEB：requestFullscreen().then 可能一直不兑现，但 fullscreenchange 事件一定会来 → 收到就补锁一次
+  const onFsChange = () => {
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      diag.fullscreen = true;
+      lockOnce();
+    }
+  };
+  document.addEventListener('fullscreenchange', onFsChange);
+  document.addEventListener('webkitfullscreenchange', onFsChange);
+  setTimeout(() => {
+    document.removeEventListener('fullscreenchange', onFsChange);
+    document.removeEventListener('webkitfullscreenchange', onFsChange);
+  }, 8000);
+
   try {
-    const de = document.documentElement;
-    const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
-    fsOk = !!fsEl;
-    if (!fsEl) {
-      const req = de.requestFullscreen || de.webkitRequestFullscreen || de.mozRequestFullScreen;
-      if (req) {
-        // 注意：不 await 之后再锁 —— 有的浏览器要求在 fullscreen 还没 resolve 时就调 lock；
-        // 所以立即锁一次，fullscreen 成功后再锁一次。
-        const p = req.call(de);
-        await tryLock();
-        if (p && p.then) {
-          try { await p; fsOk = true; } catch { /* 全屏被拒 */ }
-        }
-        await tryLock();
+    if (!diag.fullscreen) {
+      let p = null;
+      for (const el of [document.documentElement, document.body]) {
+        if (!el) continue;
+        const req = el.requestFullscreen || el.webkitRequestFullscreen || el.mozRequestFullScreen || el.msRequestFullscreen;
+        if (typeof req !== 'function') continue;
+        diag.fsSupported = true;
+        try { p = req.call(el); } catch (e) { diag.fsError = (e && e.name) || 'throw'; continue; }
+        if (p) break;
+      }
+      // 有的浏览器要求 fullscreen 还没 resolve 时就调 lock —— 立即锁一次；fullscreen 成功 / 事件来了再锁
+      lockOnce();
+      if (p && typeof p.then === 'function') {
+        p.then(() => { diag.fullscreen = true; lockOnce(); },
+          (e) => { if (!diag.fsError) diag.fsError = (e && e.name) || 'reject'; });
       }
     } else {
-      await tryLock();
+      lockOnce();
     }
-  } catch { /* 全屏可能被拒 */ }
-  if (feedback) {
-    if (locked) showToast('已切换到横屏全屏', 'ok');
-    else if (fsOk) showToast('已全屏；如未横屏请打开手机「自动旋转」后横过来', 'ok');
-    else showToast('当前浏览器不允许自动横屏全屏：请打开手机「自动旋转」后把手机横过来', 'ok');
+  } catch (e) {
+    if (!diag.fsError) diag.fsError = (e && e.name) || 'throw';
   }
+
+  // 最多等 1.2 秒看方向有没有真的变（matchMedia 最可靠）
+  const t0 = Date.now();
+  while (Date.now() - t0 < 1200 && !isLandscapeNow()) await new Promise((r) => setTimeout(r, 100));
+  diag.rotated = isLandscapeNow();
+  diag.ms = Date.now() - t0;
+
+  if (feedback) {
+    if (diag.rotated) showToast('已横屏全屏 ✓', 'ok', 2000);
+    else if (IS_WECHAT) showToast(ROTATE_TIP_WECHAT, 'ok', 5200);
+    else if (diag.fullscreen) showToast('已全屏，但此浏览器锁不了横屏：请打开手机「自动旋转」后把手机横过来', 'ok', 4200);
+    else showToast(ROTATE_TIP_OTHER, 'ok', 4200);
+  }
+  return diag.rotated;
+}
+
+/** 进对局后的第一次触屏落子 = 新的用户手势 → 再试一次自动横屏（只试一次） */
+function retryLandscapeOnTouch() {
+  if (!IS_MOBILE || landscapeTouchRetry) return;
+  if (currentScreen !== 'game' || isLandscapeNow()) return;
+  landscapeTouchRetry = true;
+  requestMobileLandscape(false);
 }
 
 /** 取当前可视视口（部分手机旋转时 innerWidth 更新滞后；visualViewport 更及时） */
@@ -2044,9 +2130,11 @@ function boot() {
   requestAnimationFrame(animate);
 
   // 微信 / QQ 内置浏览器：即便能跑也提示一句（显示异常时可在系统浏览器打开）
-  if (/MicroMessenger|QQ\//i.test(navigator.userAgent || '')) {
+  if (IS_WECHAT || IS_QQ) {
     setTimeout(() => {
-      if (currentScreen === 'home') showToast('如在微信 / QQ 内显示异常，请点右上角 ··· → 在浏览器中打开', 'ok');
+      if (currentScreen === 'home') {
+        showToast('微信 / QQ 里若显示异常或横不了屏：点右上角 ··· → 在浏览器中打开（微信还可在「我 → 设置 → 通用 → 横屏模式」开启）', 'ok', 4500);
+      }
     }, 1600);
   }
 }
@@ -2068,6 +2156,9 @@ window.__scf = {
     fov: camera.fov,
     aspect: camera.aspect,
     transport: usingHttp ? 'http' : 'ws',
+    landscape: isLandscapeNow(),
+    wechat: IS_WECHAT,
+    rotate: landscapeAttempt,
   }),
   getFalling: () => falling.map((f) => ({
     y: +f.mesh.position.y.toFixed(3),
@@ -2129,6 +2220,8 @@ window.__scf = {
     controls.update();
     return camera.position.toArray();
   },
+  /** 调试/自动化：手动触发一次「全屏 + 锁横屏」尝试（等同点「⇄ 横屏全屏」），返回是否真的横过来了 */
+  rotateAttempt(feedback) { return requestMobileLandscape(!!feedback); },
 };
 
 try {
