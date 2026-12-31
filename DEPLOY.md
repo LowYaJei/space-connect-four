@@ -12,6 +12,34 @@
 
 ---
 
+## ✅ 当前部署（2026-12-31 已上线）
+
+- **固定公网地址**：<http://81.71.99.214>（Nginx 80 → 127.0.0.1:8000）· 直连 <http://81.71.99.214:8000>
+- 腾讯云轻量应用服务器（广州六区）· 实例 `lhins-dm7koe4v` / 名称 `Ubuntu-ZcRo`
+- 配置：2 核 / 2GB 内存 / 40GB SSD / 3Mbps 带宽 / 200GB 月流量包
+- 系统：Ubuntu 24.04.4 LTS；Node v18.19.1 + npm 9.2.0（apt 装）
+- 代码：`/home/ubuntu/space-connect-four`（`git clone https://github.com/LowYaJei/space-connect-four.git`），`npm install --omit=dev --registry=https://registry.npmmirror.com`
+- 进程：systemd 服务 **`scf.service`**（`/etc/systemd/system/scf.service`，`Restart=always`、`enabled` 开机自启）；监听 `0.0.0.0:8000`
+- 反向代理：**Nginx**（`/etc/nginx/sites-available/scf` → 80 反代到 127.0.0.1:8000，转发 WebSocket Upgrade / HTTP 轮询）
+- 防火墙：轻量云放行 TCP 22 / 80 / 8000 + ICMP（8000 是本次加的）
+- 登录：`ssh ubuntu@81.71.99.214`（ubuntu 用户有 sudo；密码是本次重置的临时强密码，忘了可在腾讯云控制台「重置密码」）
+- 免费试用：**2027-01-31 13:06 到期**（到期后需续费 3.5 折或另迁，别忘了）
+- 运维小抄：
+
+  ```bash
+  sudo systemctl status scf        # 服务状态
+  sudo systemctl restart scf       # 重启
+  sudo journalctl -u scf -n 50     # 日志
+  cd /home/ubuntu/space-connect-four && git pull && sudo systemctl restart scf   # 更新代码
+  sudo nginx -t && sudo systemctl reload nginx
+  ```
+
+- 注意：房间状态在内存 → 只能单实例；`systemctl restart` / 重启实例会清空正在进行的房间（刷新页面重新开局即可）。
+
+> 本次踩坑记录：Render 要绑信用卡（没卡放弃）；Zeabur 于 2026-12-31 停止运营；ClawCloud Run 连不上（ECONNRESET）；腾讯云「轻量免费试用」提示同实名主体已买过该产品；但下单流程走完后实例其实已经创建（试用 1 个月，0 元）→ 于是用上了。
+
+---
+
 ## 方案 A：Render.com —— 免费、最省事（推荐）
 
 > 得到一个固定 https 地址，比如 `https://space-connect-four.onrender.com`
