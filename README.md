@@ -63,7 +63,7 @@ tunnelmole 只代理 HTTP、**不支持 WebSocket**。因此客户端加了**自
 
 **电脑关了还能玩吗？** 还不能 —— 服务器（Node + WebSocket/HTTP）和隧道客户端都跑在这台电脑上，电脑关机 / 休眠 / 进程退出后，`10.21.210.81:8000` 和 `*.tunnelmole.net` 两个地址都会失效（网页本身只是客户端）。要真正不依赖这台电脑，得把 `space-connect-four/` 整个目录放到**云服务器 / 支持 Node 的托管平台**上持续运行 `node server.js`（并开放 8000 端口；用平台给的 https 域名或反代）；房间状态在内存里，所以必须是一个常驻 Node 进程（不能放纯静态托管）。
 
-**想要固定网址（云部署）**：见 **[DEPLOY.md](DEPLOY.md)** —— 已备好 `Dockerfile` / `render.yaml` / 分步说明：① **Render.com 免费托管**（GitHub 仓库 → 一键部署 → 固定 `https://xxx.onrender.com`，免费实例 15 分钟无访问会休眠、首次访问要等 20-50 秒唤醒）；② **自己的云服务器**（上传目录 → `npm install --omit=dev && node server.js`，或 `docker build` / `docker run`）；③ Railway / Zeabur / Fly.io / 腾讯云开发 CloudBase 等。部署好之后就可以不用 tunnelmole 临时地址了。
+**想要固定网址（云部署）**：见 **[DEPLOY.md](DEPLOY.md)** —— 已备好 `Dockerfile` / `render.yaml` / 分步说明：① **Zeabur 免费计划（无需信用卡）**：GitHub 仓库一键部署 → `https://xxx.zeabur.app`（不活跃会休眠，下次请求自动唤醒）；② **Render.com 免费托管**（`https://xxx.onrender.com`；⚠️ 注册可能要求绑信用卡做身份验证）；③ **自己的云服务器 / 腾讯云轻量**（`node server.js` 或 Docker；微信/支付宝付款，步骤见 DEPLOY.md「方案 B2」）；④ Railway / Fly.io / 腾讯云开发 CloudBase 等。部署好之后就可以不用 tunnelmole 临时地址了。
 
 **为什么不做成微信 / 抖音小游戏？** 「平台小游戏」不是把网页改一改就能上：需要 ① 你自己的微信小游戏 / 抖音小游戏开发者账号和 AppID；② 用平台小游戏运行时改造客户端（没有 DOM/BOM，要用平台提供的 canvas/WebGL、触摸、WebSocket 等 API，three.js 需要适配层）；③ 提交审核（微信小游戏还涉及软著等资质）。这些必须在你自己的账号下完成，本地写代码没法替你注册和过审；另外小游戏若要联机对战，同样需要服务器。**折中方案**：把现在的 H5 部署到公网，微信 / 抖音里点链接就能直接玩（体验接近小游戏）；若你之后注册了账号，可以再帮你做小游戏工程适配。
 
