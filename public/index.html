@@ -12,7 +12,7 @@
   <meta name="full-screen" content="yes">
   <meta name="theme-color" content="#060a14">
   <title>空间四子棋 · Space Connect Four</title>
-  <link rel="stylesheet" href="./style.css?v=20261231d">
+  <link rel="stylesheet" href="./style.css?v=20270101a">
 </head>
 <body>
   <div id="scene" aria-hidden="true"></div>
@@ -25,7 +25,7 @@
   <!-- 游戏中顶部 HUD -->
   <div id="hud" class="hud hidden">
     <div class="hud-side">
-      <span class="chip"><span class="chip-label">房间</span><b id="hud-code">—</b></span>
+      <span class="chip"><span class="chip-label" id="hud-code-label">房间</span><b id="hud-code">—</b></span>
     </div>
     <div id="hud-turn" class="hud-turn">
       <span id="turn-dot" class="dot white"></span>
@@ -56,6 +56,11 @@
 
       <button id="btn-create" class="btn btn-primary btn-block">创建房间</button>
       <button id="btn-solo" class="btn btn-secondary btn-block btn-solo" title="和电脑下棋，电脑棋力还不错">🤖 人机对战（挑战电脑）</button>
+      <div class="solo-diff">
+        <label class="solo-diff-label" for="ai-level">电脑难度</label>
+        <input id="ai-level" class="solo-range" type="range" min="1" max="3" step="1" value="3" aria-label="电脑难度">
+        <b id="ai-level-name" class="solo-diff-name">困难</b>
+      </div>
 
       <div class="divider"><span>或加入朋友的房间</span></div>
 
@@ -63,6 +68,14 @@
         <input id="input-code" type="text" maxlength="5" placeholder="5 位房间号" autocomplete="off" spellcheck="false">
         <button id="btn-join" class="btn btn-secondary">加入房间</button>
       </div>
+
+      <label class="opt-row" for="opt-threat">
+        <span class="opt-text">
+          <b>三连提示</b>
+          <small>有人 3 子连成一线（再落 1 子就赢）时，让这条线闪一会儿提醒双方。房主开局前可设。</small>
+        </span>
+        <input id="opt-threat" type="checkbox" class="switch" role="switch" aria-label="三连提示">
+      </label>
 
       <ul class="rules-mini">
         <li><b>16</b> 根柱子 · 每柱 <b>4</b> 层 · 共 <b>64</b> 个落点</li>
@@ -82,6 +95,13 @@
       <div id="wait-code" class="room-code-big">—</div>
       <button id="btn-copy-code" class="btn btn-secondary">复制房间号</button>
       <p class="wait-me" id="wait-me">你执白 · 白方先手</p>
+      <label class="opt-row opt-row-wait" for="wait-threat">
+        <span class="opt-text">
+          <b>三连提示</b>
+          <small>快赢线路会闪一会儿（开局前可改）</small>
+        </span>
+        <input id="wait-threat" type="checkbox" class="switch" role="switch" aria-label="三连提示">
+      </label>
       <button id="btn-cancel-wait" class="btn btn-ghost">返回首页</button>
     </div>
   </div>
@@ -174,6 +194,6 @@
 
   <!-- 已用 scripts/build-client.js 把 game.js + three + OrbitControls 打成普通 IIFE 脚本：
        不依赖 importmap / ES Module，QQ、微信等内置浏览器也能直接打开玩。 -->
-  <script defer src="./bundle.js?v=20261231e"></script>
+  <script defer src="./bundle.js?v=20270101a"></script>
 </body>
 </html>
