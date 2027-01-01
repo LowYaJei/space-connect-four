@@ -21,7 +21,8 @@
     "test:options": "node test/options.test.js",
     "test:threat": "node test/threat.test.js",
     "test:starter": "node test/starter.test.js",
-    "test:rematch": "node test/rematch.test.js"
+    "test:rematch": "node test/rematch.test.js",
+    "test:solo-rematch": "node test/solo-rematch.test.js"
   },
   "engines": {
     "node": ">=18"
