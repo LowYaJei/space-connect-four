@@ -196,6 +196,48 @@ body {
   letter-spacing: 0.02em;
 }
 
+/* 人机对战：谁先手（分段选择器） */
+.solo-starter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 2px 0;
+}
+.seg {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 999px;
+  background: rgba(6, 10, 20, 0.55);
+  border: 1px solid rgba(140, 170, 255, 0.18);
+  pointer-events: auto;
+}
+.seg-btn {
+  font: inherit;
+  border: 0;
+  background: transparent;
+  color: #93a5c4;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  cursor: pointer;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.seg-btn:hover { color: #dce6ff; }
+.seg-btn[aria-pressed="true"] {
+  background: linear-gradient(180deg, #ffe2a1, #f2b550);
+  color: #2a1b06;
+  box-shadow: 0 1px 6px rgba(242, 181, 80, 0.3);
+}
+.seg-btn:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.opt-row-starter { cursor: default; }
+
 /* 开局选项行（三连提示）+ iOS 风格开关 */
 .opt-row {
   display: flex;
@@ -374,11 +416,43 @@ input:focus {
 }
 .join-row .btn { flex: none; }
 
+/* 规则说明：默认收成一句话（<details>），点击「规则说明」才展开 */
 .rules-mini {
-  list-style: none;
   margin: 20px 0 0;
-  padding: 16px 0 0;
+  padding: 14px 0 0;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+.rules-mini > summary {
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #9fb0cc;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  border-radius: 6px;
+}
+.rules-mini > summary::-webkit-details-marker { display: none; }
+.rules-mini > summary::before {
+  content: "▸";
+  font-size: 11px;
+  line-height: 1;
+  color: var(--gold);
+  transition: transform 0.18s ease;
+}
+.rules-mini[open] > summary::before { transform: rotate(90deg); }
+.rules-mini > summary:hover { color: #dce6ff; }
+.rules-mini > summary:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.rules-mini > ul {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+}
+.rules-mini[open] > ul {
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -655,7 +729,8 @@ input:focus {
 
 @media (max-height: 640px) {
   .home-card { padding: 20px 24px 18px; }
-  .rules-mini { margin-top: 14px; padding-top: 12px; gap: 5px; }
+  .rules-mini { margin-top: 14px; padding-top: 12px; }
+  .rules-mini[open] > ul { gap: 5px; }
   .rules-mini li { font-size: 11.5px; }
   .lead { margin-top: 10px; }
   .field { margin: 12px 0 10px; }
@@ -664,17 +739,17 @@ input:focus {
 /* 手机横屏（高度很矮）：主菜单压紧、隐藏规则小字，保证卡片不用滚动就能放下 */
 @media (orientation: landscape) and (max-height: 500px) {
   .screen { padding: 6px 12px; }
-  .home-card { width: min(620px, 100%); padding: 12px 24px 10px; }
-  .brand-mark { width: 40px; height: 40px; }
-  .brand-mark i { width: 14px; height: 14px; }
-  .brand-text h1 { font-size: 22px; }
+  .home-card { width: min(620px, 100%); padding: 8px 24px 8px; }
+  .brand-mark { width: 34px; height: 34px; }
+  .brand-mark i { width: 12px; height: 12px; }
+  .brand-text h1 { font-size: 20px; }
   .brand-sub { font-size: 8px; }
-  .lead { margin: 6px 0 0; font-size: 12.5px; line-height: 1.45; }
-  .field { margin: 8px 0 6px; }
-  .field-label { margin-bottom: 3px; font-size: 11px; }
-  input { padding: 8px 12px; font-size: 14px; }
-  .btn { padding: 9px 14px; font-size: 14px; }
-  .divider { margin: 8px 0 6px; font-size: 10.5px; }
+  .lead { margin: 3px 0 0; font-size: 11.5px; line-height: 1.35; }
+  .field { margin: 5px 0 4px; }
+  .field-label { margin-bottom: 2px; font-size: 11px; }
+  input { padding: 6px 12px; font-size: 14px; }
+  .btn { padding: 7px 14px; font-size: 14px; }
+  .divider { margin: 5px 0 4px; font-size: 10.5px; }
   .rules-mini { display: none; }
   .wait-card { padding: 16px 24px 12px; }
   .wait-card h2 { font-size: 18px; }
@@ -683,14 +758,17 @@ input:focus {
   .room-code-big { font-size: 30px; margin: 10px 0 8px; }
   .wait-me { margin-top: 10px; }
   /* 新增的难度滑条 / 三连提示开关：横屏矮视口下压紧，别把主菜单卡片挤出屏幕 */
-  .solo-diff { margin-top: 3px; gap: 8px; }
+  .solo-diff { margin-top: 2px; gap: 8px; }
   .solo-diff-label { font-size: 11px; }
   .solo-diff-name { font-size: 12px; }
   .solo-range { height: 20px; }
-  .opt-row { margin-top: 6px; padding: 5px 9px; gap: 8px; }
+  .solo-starter { margin-top: 2px; gap: 8px; }
+  .seg-btn { padding: 4px 9px; font-size: 11px; }
+  .opt-row { margin-top: 4px; padding: 4px 9px; gap: 8px; }
   .opt-text b { font-size: 12px; }
   .home-card .opt-text small { display: none; }
   .opt-row-wait { margin: 8px 0 4px; }
+  .opt-row-starter { margin: 6px 0 4px; }
   .opt-row-wait .opt-text small { display: none; }
   .switch { width: 38px; height: 22px; }
   .switch::after { width: 16px; height: 16px; }
