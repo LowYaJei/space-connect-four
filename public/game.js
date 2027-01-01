@@ -116,6 +116,8 @@ let threatHintPref = false; // 三连提示开关偏好（房主开局前决定�
 let soloStarterPref = 0;    // 人机对战先手偏好：0 我先手 / 1 电脑先手，存 localStorage
 let rematchFx = null;           // 再来一局过场：{ code, start, items, total }（棋子分层错峰飞上天）
 let rematchResultTimer = null;  // 结算框下滑后真正隐藏的计时器
+let rematchGate = false;        // 过场还没彻底结束（飞完 + 镜头归位）：期间到达的新 state 先挂起
+let rematchDeferred = null;     // 挂起的最新 state（等过场结束再应用，避免「机器抢着落子」）
 
 // ---------- Three.js 状态 ----------
 let renderer, scene, camera, controls, clock;
@@ -1343,10 +1345,12 @@ function updateCameraTween(now) {
     cameraTween = null;
     controls.enabled = !rematchFx; // 过场（镜头到位→起飞中）不还控制权，飞完回初始视角才还
     controls.update();
+    // 若这是「再来一局」过场最后的镜头归位 → 过场彻底结束，放行期间挂起的新 state
+    if (rematchGate && !rematchFx) finishRematchGate();
   }
 }
 
-function resetCameraToDefault(animate = true) {
+function resetCameraToDefault(animate = true, duration = 900) {
   controls.minDistance = MIN_ZOOM; // 恢复常规缩放范围
   if (!animate) {
     cameraTween = null;
@@ -1356,7 +1360,7 @@ function resetCameraToDefault(animate = true) {
     controls.update();
     return;
   }
-  tweenCamera(DEFAULT_CAM_POS, DEFAULT_CAM_TARGET, 900);
+  tweenCamera(DEFAULT_CAM_POS, DEFAULT_CAM_TARGET, duration);
 }
 
 /* ============================================================
@@ -1743,6 +1747,10 @@ function syncWaitStarterUi(st) {
 function onState(st) {
   if (!awaitingRoom) return;
 
+  // 过场（棋子飞行 + 镜头归位）还没结束 → 新 state 先挂起，等彻底结束再应用
+  // （人机先手时：机器算好的那一步要等飞完 + 视角调好之后才落下）
+  if (rematchGate) { rematchDeferred = st; return; }
+
   const prev = state;
   state = st;
   pendingMove = false;
@@ -1784,9 +1792,6 @@ function onState(st) {
       hideResult();
       resetCameraToDefault(true);
     }
-  } else if (rematchFx) {
-    // 过场途中来了新 state（比如客人先手 / 电脑先手已经落子）→ 立刻收尾，把最新棋盘同步上来
-    finishRematchFx();
   }
 
   if (!rematchFx) reconcileBoard(st.board);
@@ -1884,10 +1889,12 @@ function hideResult() {
    过场期间不能落子（canPlayNow 检查 rematchFx）；若过场中对手 / 电脑已经落子
    （新 state 到达），立刻收尾并把最新棋盘同步上来。
    ============================================================ */
-const REMATCH_FLIGHT_TOTAL = 2000; // 最后一批棋子的起飞时刻（飞行段 ≈ 2s）
+const REMATCH_FLIGHT_TOTAL = 680;  // 最后一批棋子的起飞时刻（飞行段 ≈ 0.68s）
 const REMATCH_RESULT_MS = 320;     // 结算框下滑动画时长
-const REMATCH_CAM_IN_MS = 750;     // 起飞前：镜头先「拉到最远 + 转向俯视全景」的时间
+const REMATCH_CAM_IN_MS = 320;     // 起飞前：镜头先「拉到最远 + 转向俯视全景」的时间
+const REMATCH_BACK_MS = 300;       // 飞完：镜头转回初始视角的时间
 const REMATCH_FADE_FROM = 0.72;    // 飞行进度超过这个值开始淡出
+// 整体 ≈ 1.3s：镜头 320 + 飞行 ~680 + 归位 300
 
 /** 再来一局过场用：最远的俯视全景机位（同时缩小 + 转向看得最清楚的角度）
  *  - 方位角跟初始机位一致，俯角抬到 42° → 整个棋盘 + 上空都看得清（棋子往天上飞）
@@ -1907,6 +1914,8 @@ function rematchOverviewView() {
 
 function startRematchTransition(st) {
   controls.enabled = false; // 过场期间不让人拖视角（飞完会自动转回初始视角）
+  rematchGate = true;       // 过场彻底结束前（飞完 + 镜头归位），新 state 一律先挂起
+  rematchDeferred = null;
   // ① 结算框向下滑出（CSS 动画 .leaving），动画播完再真正隐藏
   dom.result.classList.remove('hidden');
   dom.result.classList.add('leaving');
@@ -1932,7 +1941,7 @@ function startRematchTransition(st) {
     ordered.push(...layer);
   }
   const n = ordered.length;
-  const span = Math.max(0, REMATCH_FLIGHT_TOTAL - 680); // 最后一批的起飞时间（留 ~0.68s 飞行）
+  const span = Math.max(0, REMATCH_FLIGHT_TOTAL - 420); // 最后一批的起飞时间（留 ~0.42s 飞行）
   const items = ordered.map((it, idx) => {
     const mesh = it.mesh;
     mesh.material.transparent = true;
@@ -1940,7 +1949,7 @@ function startRematchTransition(st) {
       i: it.i,
       mesh,
       delay: n > 1 ? (idx / (n - 1)) * span : 400, // 每枚的起飞时刻都不同 → 上层先、下层后
-      dur: 540 + Math.random() * 190,              // 每枚飞行时间也略有不同
+      dur: 300 + Math.random() * 120,              // 每枚飞行时间也略有不同（0.3~0.42s）
       fromX: mesh.position.x,
       fromY: mesh.position.y,
       fromZ: mesh.position.z,
@@ -1985,7 +1994,7 @@ function updateRematchFx(now) {
   if (allDone || ft >= fx.total + 60) finishRematchFx();
 }
 
-/** 结束过场（正常飞完 / 被新 state 打断）：清掉旧棋子 → 同步最新棋盘 → 视角马上归位 */
+/** 飞完：清掉旧棋子 → 同步棋盘（空）→ 镜头立刻转回初始视角（REMATCH_BACK_MS） */
 function finishRematchFx() {
   const fx = rematchFx;
   if (!fx) return;
@@ -2005,9 +2014,22 @@ function finishRematchFx() {
   }
   for (let i = falling.length - 1; i >= 0; i--) if (!falling[i].mesh.parent) falling.splice(i, 1);
   if (state) {
-    reconcileBoard(state.board); // 正常飞完 → 空棋盘；被新 state 打断 → 补上刚落下的棋子
-    resetCameraToDefault(true);  // 飞完立刻转动视角回初始视角（900ms 缓动）
+    reconcileBoard(state.board);              // 空棋盘
+    resetCameraToDefault(true, REMATCH_BACK_MS); // 飞完立刻转动视角回初始视角
     refreshHud();
+  } else {
+    rematchGate = false;
+  }
+}
+
+/** 镜头也归位了 → 过场彻底结束；若期间有挂起的新 state（例如人机先手已经算好一步），此时才应用 */
+function finishRematchGate() {
+  if (!rematchGate) return;
+  rematchGate = false;
+  if (rematchDeferred) {
+    const st = rematchDeferred;
+    rematchDeferred = null;
+    onState(st);
   }
 }
 
@@ -2026,6 +2048,8 @@ function cancelRematchFx() {
   clearTimeout(rematchResultTimer);
   rematchResultTimer = null;
   dom.result.classList.remove('leaving');
+  rematchGate = false;
+  rematchDeferred = null;
 }
 
 /* ============================================================
@@ -2630,9 +2654,13 @@ window.__scf = {
       layers: rematchFx.items.map((it) => Math.floor(it.i / (SIZE * SIZE))),
       cells: rematchFx.items.map((it) => [it.i % SIZE, Math.floor(it.i / (SIZE * SIZE)), Math.floor(it.i / SIZE) % SIZE]),
       delays: rematchFx.items.map((it) => Math.round(it.delay)),
+      durs: rematchFx.items.map((it) => Math.round(it.dur)),
+      rises: rematchFx.items.map((it) => +it.rise.toFixed(1)),
       ys: rematchFx.items.map((it) => +it.mesh.position.y.toFixed(2)),
       opacities: rematchFx.items.map((it) => +it.mesh.material.opacity.toFixed(2)),
     } : null,
+    rematchGate: rematchGate,
+    rematchDeferred: rematchDeferred ? { moveCount: rematchDeferred.moveCount, turn: rematchDeferred.turn } : null,
     resultLeaving: dom.result.classList.contains('leaving'),
     resultHidden: dom.result.classList.contains('hidden'),
     cameraDist: +camera.position.distanceTo(controls.target).toFixed(2),
