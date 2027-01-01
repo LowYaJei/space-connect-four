@@ -12,7 +12,7 @@
   <meta name="full-screen" content="yes">
   <meta name="theme-color" content="#060a14">
   <title>空间四子棋 · Space Connect Four</title>
-  <link rel="stylesheet" href="./style.css?v=20270101b">
+  <link rel="stylesheet" href="./style.css?v=20270101c">
 </head>
 <body>
   <div id="scene" aria-hidden="true"></div>
@@ -57,8 +57,13 @@
       <button id="btn-create" class="btn btn-primary btn-block">创建房间</button>
       <button id="btn-solo" class="btn btn-secondary btn-block btn-solo" title="和电脑下棋，电脑棋力还不错">🤖 人机对战（挑战电脑）</button>
       <div class="solo-diff">
-        <label class="solo-diff-label" for="ai-level">电脑难度</label>
-        <input id="ai-level" class="solo-range" type="range" min="1" max="3" step="1" value="3" aria-label="电脑难度">
+        <span class="solo-diff-label" id="ai-level-label">电脑难度</span>
+        <div id="ai-level" class="solo-range" role="slider" tabindex="0" aria-labelledby="ai-level-label"
+             aria-valuemin="1" aria-valuemax="3" aria-valuenow="3" aria-valuetext="困难" data-value="3">
+          <div class="solo-range-rail"><div class="solo-range-fill"></div></div>
+          <div class="solo-range-stops" aria-hidden="true"><i></i><i></i><i></i></div>
+          <div class="solo-range-thumb" aria-hidden="true"></div>
+        </div>
         <b id="ai-level-name" class="solo-diff-name">困难</b>
       </div>
 
@@ -194,6 +199,6 @@
 
   <!-- 已用 scripts/build-client.js 把 game.js + three + OrbitControls 打成普通 IIFE 脚本：
        不依赖 importmap / ES Module，QQ、微信等内置浏览器也能直接打开玩。 -->
-  <script defer src="./bundle.js?v=20270101b"></script>
+  <script defer src="./bundle.js?v=20270101c"></script>
 </body>
 </html>
