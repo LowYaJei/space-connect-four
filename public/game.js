@@ -1341,7 +1341,7 @@ function updateCameraTween(now) {
 
   if (t >= 1) {
     cameraTween = null;
-    controls.enabled = true;
+    controls.enabled = !rematchFx; // 过场（镜头到位→起飞中）不还控制权，飞完回初始视角才还
     controls.update();
   }
 }
@@ -1884,9 +1884,26 @@ function hideResult() {
    过场期间不能落子（canPlayNow 检查 rematchFx）；若过场中对手 / 电脑已经落子
    （新 state 到达），立刻收尾并把最新棋盘同步上来。
    ============================================================ */
-const REMATCH_FLIGHT_TOTAL = 2000; // 最后一批棋子的起飞时刻（整体 ≈ 2s 飞完）
+const REMATCH_FLIGHT_TOTAL = 2000; // 最后一批棋子的起飞时刻（飞行段 ≈ 2s）
 const REMATCH_RESULT_MS = 320;     // 结算框下滑动画时长
-const REMATCH_FADE_FROM = 0.62;    // 飞行进度超过这个值开始淡出
+const REMATCH_CAM_IN_MS = 750;     // 起飞前：镜头先「拉到最远 + 转向俯视全景」的时间
+const REMATCH_FADE_FROM = 0.72;    // 飞行进度超过这个值开始淡出
+
+/** 再来一局过场用：最远的俯视全景机位（同时缩小 + 转向看得最清楚的角度）
+ *  - 方位角跟初始机位一致，俯角抬到 42° → 整个棋盘 + 上空都看得清（棋子往天上飞）
+ *  - 距离取规则允许的最远：镜头水平投影不超出墙面（ROOM_HALF - 0.45），且 ≤ MAX_ZOOM */
+function rematchOverviewView() {
+  const elev = THREE.MathUtils.degToRad(42);
+  const az = Math.atan2(DEFAULT_CAM_POS.x - DEFAULT_CAM_TARGET.x, DEFAULT_CAM_POS.z - DEFAULT_CAM_TARGET.z);
+  const dir = new THREE.Vector3(
+    Math.cos(elev) * Math.sin(az),
+    Math.sin(elev),
+    Math.cos(elev) * Math.cos(az)
+  );
+  const horiz = Math.hypot(dir.x, dir.z);
+  const dist = Math.min(MAX_ZOOM, (ROOM_HALF - 0.45) / horiz);
+  return { pos: DEFAULT_CAM_TARGET.clone().addScaledVector(dir, dist), target: DEFAULT_CAM_TARGET.clone(), dist };
+}
 
 function startRematchTransition(st) {
   controls.enabled = false; // 过场期间不让人拖视角（飞完会自动转回初始视角）
@@ -1935,7 +1952,14 @@ function startRematchTransition(st) {
     };
   });
   const total = items.reduce((m, it) => Math.max(m, it.delay + it.dur), 0);
-  rematchFx = { code: st.code, start: performance.now(), items, total };
+  rematchFx = { code: st.code, start: performance.now(), pre: REMATCH_CAM_IN_MS, items, total };
+
+  // ③ 先动镜头：从获胜特写一路「拉到最远 + 同时转向俯视全景」（边缩边转，750ms），到位后才起飞
+  controls.minDistance = MIN_ZOOM;
+  controls.maxDistance = MAX_ZOOM;
+  const ov = rematchOverviewView();
+  tweenCamera(ov.pos, ov.target, REMATCH_CAM_IN_MS);
+
   dom.hintText.textContent = '新的一局开始…';
 }
 
@@ -1943,19 +1967,22 @@ function updateRematchFx(now) {
   if (!rematchFx) return;
   const fx = rematchFx;
   const t = now - fx.start;
+  if (t < fx.pre) return; // 镜头还在「推远 + 转向全景」，棋子先不动
+  controls.enabled = false; // 飞行期间也不让用户拖视角（飞完自动转回初始视角）
+  const ft = t - fx.pre;    // 飞行段已过时间
   let allDone = true;
   for (const it of fx.items) {
-    const ms = t - it.delay;
+    const ms = ft - it.delay;
     if (ms < 0) { allDone = false; continue; }
     const p = Math.min(1, ms / it.dur);
     if (p < 1) allDone = false;
-    const e = p * p; // 越飞越快（加速上升）
+    const e = p * p * p; // 由慢到快（ease-in cubic：越飞越快，变速）
     it.mesh.position.set(it.fromX + it.driftX * p, it.fromY + e * it.rise, it.fromZ + it.driftZ * p);
     it.mesh.rotation.x = it.spinX * p;
     it.mesh.rotation.z = it.spinZ * p;
     it.mesh.material.opacity = p <= REMATCH_FADE_FROM ? 1 : Math.max(0, 1 - (p - REMATCH_FADE_FROM) / (1 - REMATCH_FADE_FROM));
   }
-  if (allDone || t >= fx.total + 60) finishRematchFx();
+  if (allDone || ft >= fx.total + 60) finishRematchFx();
 }
 
 /** 结束过场（正常飞完 / 被新 state 打断）：清掉旧棋子 → 同步最新棋盘 → 视角马上归位 */
@@ -2596,6 +2623,8 @@ window.__scf = {
     rematchFx: rematchFx ? {
       code: rematchFx.code,
       ms: Math.round(performance.now() - rematchFx.start),
+      pre: Math.round(rematchFx.pre),
+      phase: (performance.now() - rematchFx.start < rematchFx.pre) ? 'view' : 'flight',
       total: Math.round(rematchFx.total),
       count: rematchFx.items.length,
       layers: rematchFx.items.map((it) => Math.floor(it.i / (SIZE * SIZE))),
@@ -2606,6 +2635,7 @@ window.__scf = {
     } : null,
     resultLeaving: dom.result.classList.contains('leaving'),
     resultHidden: dom.result.classList.contains('hidden'),
+    cameraDist: +camera.position.distanceTo(controls.target).toFixed(2),
     fov: camera.fov,
     aspect: camera.aspect,
     transport: usingHttp ? 'http' : 'ws',
