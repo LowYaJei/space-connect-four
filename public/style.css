@@ -112,61 +112,81 @@ body {
 }
 .btn-solo:hover { background: rgba(255, 210, 120, 0.15); }
 
-/* 人机对战：电脑难度滑条（1 简单 / 2 普通 / 3 困难） */
+/* 人机对战：电脑难度滑条（1 简单 / 2 普通 / 3 困难）—— 自绘：可丝滑拖动 + 靠近档位自动磁吸 */
 .solo-diff {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin: 8px 2px 0;
+  margin: 6px 2px 0;
 }
 .solo-diff-label { flex: none; font-size: 12.5px; color: #9fb0cc; }
 .solo-range {
+  position: relative;
   flex: 1;
   min-width: 0;
-  width: auto;
+  height: 34px;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+}
+.solo-range:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; border-radius: 10px; }
+.solo-range-rail {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 50%;
+  height: 6px;
+  transform: translateY(-50%);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  pointer-events: none;
+}
+.solo-range-fill {
+  height: 100%;
+  width: calc(var(--frac, 1) * 100%);
+  border-radius: 999px;
+  background: linear-gradient(90deg, #6a7c9c, #f2b550);
+}
+.solo-range-stops {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  justify-content: space-between;
+  pointer-events: none;
+}
+.solo-range-stops i { width: 4px; height: 4px; border-radius: 50%; background: rgba(255, 255, 255, 0.32); }
+.solo-range[data-value="1"] .solo-range-stops i:nth-child(1),
+.solo-range[data-value="2"] .solo-range-stops i:nth-child(2),
+.solo-range[data-value="3"] .solo-range-stops i:nth-child(3) {
+  background: #fff8e6;
+  box-shadow: 0 0 6px rgba(255, 220, 150, 0.8);
+}
+.solo-range-thumb {
+  position: absolute;
+  top: 50%;
+  left: calc(12px + var(--frac, 1) * (100% - 24px));
+  width: 24px;
   height: 24px;
-  margin: 0;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
-  box-shadow: none;
-  -webkit-appearance: none;
-  appearance: none;
-  cursor: pointer;
-  accent-color: #f2b550;
-}
-.solo-range:focus { box-shadow: none; border-color: transparent; }
-.solo-range:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
-.solo-range::-webkit-slider-runnable-track {
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #5d6f8f, #f2b550);
-}
-.solo-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 18px;
-  height: 18px;
-  margin-top: -6px;
+  margin: -12px 0 0 -12px;
   border-radius: 50%;
   background: linear-gradient(180deg, #ffe9b8, #f2b550);
   border: 1px solid rgba(0, 0, 0, 0.25);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
-  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5), 0 0 0 4px rgba(242, 181, 80, 0.1);
+  pointer-events: none;
 }
-.solo-range::-moz-range-track {
-  height: 6px;
-  border-radius: 999px;
-  background: linear-gradient(90deg, #5d6f8f, #f2b550);
+.solo-range.dragging .solo-range-thumb {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55), 0 0 0 7px rgba(242, 181, 80, 0.18);
 }
-.solo-range::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: linear-gradient(180deg, #ffe9b8, #f2b550);
-  border: 1px solid rgba(0, 0, 0, 0.25);
-  cursor: pointer;
-}
+.solo-range.snapping .solo-range-thumb { transition: left 0.18s cubic-bezier(.2, .8, .2, 1); }
+.solo-range.snapping .solo-range-fill { transition: width 0.18s cubic-bezier(.2, .8, .2, 1); }
 .solo-diff-name {
   flex: none;
   min-width: 2.3em;
