@@ -32,6 +32,8 @@
 - **人机对战**：首页点「🤖 人机对战（挑战电脑）」→ 不用房间号，直接和 AI 下。玩家执白先手，电脑执棕；电脑「思考」**1.45~2.8s** 后才落子（延迟 + α-β 搜索 ≤650ms，总时长约 1.5~3.5s，不会秒下）。「再来一局」交换先手（电脑可能先走）。
   **难度滑条**（在「人机对战」按钮下面）：**自绘滑条，可按住顺滑拖动**（手机触摸 / 鼠标都行）—— 拖到离某个档位足够近（±0.24）时**拇指自动磁吸过去**，松手吸附到最近档位；也支持方向键 / Home / End。记住上次选择；HUD 左上显示「难度 · 简单/普通/困难」。**困难 = 最高档 = 之前那个强度**（α-β 最多 6 层 / 650ms，总走最优）；**普通**（最多 4 层 / 320ms，12% 概率走次优候选）；**简单**（最多 2 层 / 130ms，40% 概率走次优候选）。三档都会一步赢就赢；**只要对手有「3 子 + 1 个可落空位」的快赢线（三连提示会亮的局面）→ 不管哪个难度都一定去堵一个空位（多个威胁就随机选一个空位），手滑不适用于该局面**。AI 不是随机乱下（总是从搜索出的候选里选）。
 - **三连提示**（可选，默认关）：**开局前由房主决定** —— 首页「三连提示」开关（影响「创建房间」与「人机对战」），创建房间后在**等待界面**还能改（只有房主能改；开局后锁定）。开启后：某人「3 子连成一线 + 1 个空位现在就能落（再落 1 子就赢）」时，**等第三颗棋子彻底落稳（弹跳结束）后**，那 3 枚棋子按己方颜色脉冲发光 + 空位处一个半透明光球，一起**闪烁约 2.6 秒**（不画线）。**同一条线（同一组 3 颗棋子）一局只提示一次** —— 对手没堵也不会再提示；被对手在空位挡住则立即停。给双方提示「这里有快赢的线路」。
+- **谁先手**：**创建房间后，房主在等待页的「谁先手」里选「房主先手 / 客人先手」**（默认房主先手；只有房主能改，开局后锁定，客人加入时按此先手开落）。**人机对战**在首页「谁先手」选「我先手 / 电脑先手」（默认我先手，记住上次选择）；电脑先手时电脑会先落一子。「再来一局」仍然交换先手。
+- **规则说明**：首页那 4 条规则默认收成一句「规则说明」，**点一下才展开**（`<details>`，再点收起）；手机横屏矮视口仍隐藏（省高度）。
 
 ## 运行
 
@@ -113,6 +115,10 @@ tunnelmole 只代理 HTTP、**不支持 WebSocket**。因此客户端加了**自
 | --- | --- |
 | ![三连提示·白](docs/screenshots/threat-white.png) | ![三连提示·棕](docs/screenshots/threat-brown.png) |
 
+| 等待页：房主选「谁先手」 | 规则说明：默认收起，点击展开 |
+| --- | --- |
+| ![等待页·谁先手](docs/screenshots/starter-wait.png) | ![规则说明](docs/screenshots/starter-rules-open.png) |
+
 ## 目录结构
 
 ```
@@ -157,17 +163,19 @@ space-connect-four/
 - **三连提示（可选）**：`findThreatLines(board)` 扫 76 条线 → 找「3 个同色子 + 1 个空位，且空位就是该柱最下面的空位（现在就能落）」的线（`threatHint` 开且 `status==='playing'` 才生效）。**落稳后才闪**：`syncThreatHints(st)` 在 state 到达时只做「已消失的线立即停闪 + 标记 `pendingThreatSync`」；`animate` 里等 `falling.length === 0`（第三颗棋子弹跳结束）才 `finishThreatSync()` → `spawnThreatFlash()` = 3 枚棋子 emissive（白 `0xffc247` / 棕 `0x8a4b22`）+ 空位半透明光球（`pieceGeo`，白 `0xffc96a` / 棕 `0xffa14a`），**不画线**。`updateThreatFx(now)` 每帧 2.2Hz 正弦闪烁（`stoneIntensity` 0.12~0.92、`markOpacity` 0.08~0.42）+ 结尾 0.35s 淡出，**2.6s** 自动消失。`announcedThreats`（Set，key = 玩家 + 4 格索引）保证**同一组 3 颗棋子一局只提示一次**（新开一局清空）；被挡住 → 立即 dispose。选项来自房间：`create/solo` 消息带 `threatHint`，等待阶段房主可发 `option` 改，开局后锁定。`__scf.getDebug()` 里 `threatHint / threats / threatFx / threatPending / announcedThreats` 可查。
 - **相机安全**：`maxPolarAngle < 90°` 保证镜头不低于目标（不会看到桌面下）；不限制最小俯仰角（自由转动）；平移目标被 clamp 在棋盘附近；缩放距离限制在 13.5–32。房间放大后默认视角的旋转半径（约 16.9）小于半边长 19，正常旋转不会越墙。
 - **视角**：OrbitControls（带阻尼）支持旋转 / 缩放 / 平移 / 重置。首页待机时缓慢自动旋转。
-- **房间**：5 位房间号（去掉易混淆的 I/O/0/1）。2 人满员即开局；「再来一局」交换先手；一方离开/断线会通知另一方并自动回首页。
+- **房间**：5 位房间号（去掉易混淆的 I/O/0/1）。2 人满员即开局，`turn = starter` —— 房主可在等待页选「房主先手 / 客人先手」（`option key:'starter'`，默认房主）；人机对战在首页选「我先手 / 电脑先手」（`solo` 带 `starter`，`starter=1` 时 `handleSolo` 立刻 `scheduleAiMove()` 让电脑先落）；「再来一局」交换先手；一方离开/断线会通知另一方并自动回首页。
 - **人机 AI（`ai.js`）**：α-β 迭代加深搜索 + 走法排序（一步能赢最前 → 按走后局面评估）；叶节点评估 = 76 条获胜线中「只属于自己」的潜在价值（3 子 60 / 2 子 8 / 1 子 1）+ 硬规则：一步能赢就赢、满盘判和。**强制堵三连**：搜索之前先看对手有没有「一步赢」的落点（`orderedMoves(b, opp).filter(m => m.win)`）—— 有就在这些空位里随机选一个堵上（多个威胁随机选一个空位），**不受 `blunder` 影响**（所以低难度在三连局面也不会放水；自己一步能赢时仍然先赢）。**难度三档**（`LEVELS`）：**困难**（level 3，默认）= 最多 6 ply / 650ms、`blunder=0` 总是走最优（= 之前的强度）；**普通**（2）= 4 ply / 320ms、12% 概率「手滑」从次优候选里随机挑；**简单**（1）= 2 ply / 130ms、40% 概率手滑。手滑只从**搜索出的候选**（去掉最优后的前 blunderTop 个）里随机选，不是随机乱下。`chooseAiMove(board, {level, player, rng, timeBudget, maxDepth})` 支持传 `player`（白/棕，自对弈测试用）。服务端 `handleSolo()` 建房 = 玩家（index 0 白）+ 假 ws 的电脑（index 1 棕），`scheduleAiMove()` 延迟 **1.45~2.8s** 后按 `room.aiLevel` 调 `chooseAiMove()`。实测（`test/ai.test.js`）：困难对随机 12/12、对「一步贪心」6/6；种子化自对弈：困难 6:0 普通、普通 8:2 简单；抽样对贪心（白先）：简单 2胜3负1和 / 普通 5胜1负 / 困难 6胜0负；三档对随机都是 10/10。
 
 ## WebSocket 协议（`/ws`）
 
 | 方向 | 消息 |
 | --- | --- |
-| 客户端 → 服务器 | `{type:'create', name, threatHint?}` · `{type:'join', code, name}` · `{type:'solo', name, difficulty?, threatHint?}`（人机对战；`difficulty` 1 简单 / 2 普通 / 3 困难，缺省 3） · `{type:'option', key:'threatHint', value}`（房主在等待阶段改选项） · `{type:'move', x, z}` · `{type:'rematch'}` · `{type:'leave'}` |
+| 客户端 → 服务器 | `{type:'create', name, threatHint?, starter?}` · `{type:'join', code, name}` · `{type:'solo', name, difficulty?, threatHint?, starter?}`（人机对战；`difficulty` 1 简单 / 2 普通 / 3 困难，缺省 3） · `{type:'option', key:'threatHint'|'starter', value}`（房主在等待阶段改选项） · `{type:'move', x, z}` · `{type:'rematch'}` · `{type:'leave'}` |
 | 服务器 → 客户端 | `{type:'assigned', code, playerIndex, name}` · `{type:'state', code, solo, aiLevel, threatHint, status, players, board, turn, starter, winner, winLine, moveCount, lastMove}` · `{type:'error', message}` · `{type:'opponentLeft'}` |
 
 `aiLevel` = 人机对战难度（1/2/3；非 solo 为 0）；`threatHint` = 三连提示开关（只有 `status==='waiting'` 时房主可发 `option` 修改，开局后锁定）。
+
+`starter` = 先手（0 = 房主 / 玩家，1 = 客人 / 电脑；缺省 0）；`create` / `solo` 可带，等待阶段房主可发 `option {key:'starter'}` 改，客人加入时 `turn = starter`；`solo` 的 `starter=1` 时电脑先落子；`rematch` 仍 `starter = 1 - starter`。
 
 `board` 是长度 64 的数组，索引 `x + 4*z + 16*y`；0 空、1 白、2 棕。
 
@@ -194,6 +202,7 @@ node test/winview.test.js   # 获胜取景：外表面线从外侧看 / 中间�
 node test/result-mobile.test.js # 手机端结算面板：竖屏 167→53px、横屏 53px，棋盘终局可见 + 再来一局（15 项）
 node test/glow.test.js      # 获胜发光颜色：棕方保持棕色发光（0x8a4b22，非金色）闪烁 + 白方仍金色（24 项）
 node test/options.test.js   # 开局选项：自绘滑条拖动+磁吸（鼠标/触摸）/ threatHint 开关 / 房主等待页切换 / 开局后锁定（42 项）
+node test/starter.test.js   # 先手选择（等待页房主 / 首页人机 / 电脑先手自动落子）/ 规则折叠 / 按钮文案（42 项）
 node test/threat.test.js    # 三连提示：开关关不闪；落稳后才闪、同组 3 子只提示一次、不画线、被挡即停（33 项）
 node test/ai.test.js        # 人机 AI：一步赢/必挡/强制堵三连（单/双威胁随机）/ 三档难度（默认困难、手滑、梯度自对弈）（31 项）
 node test/solo.test.js      # 人机对战：solo 建房 → 玩家落子 → 电脑应手（WS 12 项 + 浏览器 6 项 = 18 项）
@@ -211,6 +220,7 @@ node test/tunnel-check.js <公网地址>  # 用无头 Chrome 走公网隧道跑�
 - `result-mobile.test.js` 使用临时端口 8143 / 9350（截图 `test/shots-mobile/08-result-portrait.png`、`09-result-landscape.png`）。
 - `glow.test.js` 使用临时端口 8149 / 9353（截图 `test/shots-visual/glow-brown.png`、`glow-white.png`）。
 - `options.test.js` 使用临时端口 8151 / 9354；`threat.test.js` 使用 8153 / 9355（截图 `test/shots-visual/threat-white.png`、`threat-brown.png`）。
+- `starter.test.js` 使用临时端口 8155 / 9356（截图 `test/shots-visual/starter-wait.png`、`starter-rules-open.png`）。
 - `http.test.js` 使用临时端口 8133 / 9340；`tunnel-check.js` 使用本机 8000 服务器 + 9341。
 - `picking.test.js` 使用临时端口 8135 / 9342；`winview.test.js` 使用 8139 / 9346（截图 `test/shots-visual/winview-z0.png`）。
 - `ai.test.js` 不开端口；`solo.test.js` 使用临时端口 8141 / 9349（截图 `test/shots-visual/solo-game.png`）。
