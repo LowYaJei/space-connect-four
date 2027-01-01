@@ -112,6 +112,125 @@ body {
 }
 .btn-solo:hover { background: rgba(255, 210, 120, 0.15); }
 
+/* 人机对战：电脑难度滑条（1 简单 / 2 普通 / 3 困难） */
+.solo-diff {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 2px 0;
+}
+.solo-diff-label { flex: none; font-size: 12.5px; color: #9fb0cc; }
+.solo-range {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  height: 24px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+  accent-color: #f2b550;
+}
+.solo-range:focus { box-shadow: none; border-color: transparent; }
+.solo-range:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.solo-range::-webkit-slider-runnable-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5d6f8f, #f2b550);
+}
+.solo-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 18px;
+  height: 18px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffe9b8, #f2b550);
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+.solo-range::-moz-range-track {
+  height: 6px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5d6f8f, #f2b550);
+}
+.solo-range::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffe9b8, #f2b550);
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+.solo-diff-name {
+  flex: none;
+  min-width: 2.3em;
+  text-align: right;
+  font-size: 13.5px;
+  color: #ffdf9b;
+  letter-spacing: 0.02em;
+}
+
+/* 开局选项行（三连提示）+ iOS 风格开关 */
+.opt-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  border: 1px solid rgba(140, 170, 255, 0.16);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  text-align: left;
+  pointer-events: auto;
+}
+.opt-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.opt-text b { font-size: 13.5px; font-weight: 650; color: #e9efff; }
+.opt-text small { font-size: 11.5px; line-height: 1.45; color: #8fa1bf; }
+.switch {
+  flex: none;
+  -webkit-appearance: none;
+  appearance: none;
+  position: relative;
+  width: 44px;
+  height: 26px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+.switch::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  transform: translateY(-50%);
+  background: #dfe7f6;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.45);
+  transition: left 0.18s ease, background 0.18s ease;
+}
+.switch:checked {
+  background: linear-gradient(180deg, #ffe2a1, #f2b550);
+  border-color: rgba(255, 220, 140, 0.65);
+}
+.switch:checked::after { left: 19px; background: #3a2508; }
+.switch:focus { box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.35); }
+.switch:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+.opt-row-wait { margin: 12px 0 8px; }
+
 .btn-ghost {
   background: transparent;
   color: #93a5c4;
@@ -543,6 +662,19 @@ input:focus {
   .spinner { width: 26px; height: 26px; margin-bottom: 8px; }
   .room-code-big { font-size: 30px; margin: 10px 0 8px; }
   .wait-me { margin-top: 10px; }
+  /* 新增的难度滑条 / 三连提示开关：横屏矮视口下压紧，别把主菜单卡片挤出屏幕 */
+  .solo-diff { margin-top: 3px; gap: 8px; }
+  .solo-diff-label { font-size: 11px; }
+  .solo-diff-name { font-size: 12px; }
+  .solo-range { height: 20px; }
+  .opt-row { margin-top: 6px; padding: 5px 9px; gap: 8px; }
+  .opt-text b { font-size: 12px; }
+  .home-card .opt-text small { display: none; }
+  .opt-row-wait { margin: 8px 0 4px; }
+  .opt-row-wait .opt-text small { display: none; }
+  .switch { width: 38px; height: 22px; }
+  .switch::after { width: 16px; height: 16px; }
+  .switch:checked::after { left: 17px; }
 }
 
 /* ---------- 手机端结算：紧凑条状，别挡住棋盘终局 ---------- */
