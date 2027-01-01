@@ -1,10 +1,11 @@
-﻿'use strict';
+'use strict';
 
 /**
  * 三连提示（快赢线路闪烁）测试： node test/threat.test.js
  *   - 开关关着：白方 3 子连线（可落空位）也不闪（threats 有，但 threatFx 空）
- *   - 开关开着：白方 3 子 → 那条线 / 3 枚白子 / 空位 闪一会儿（约 2.6s），脉冲；截图 threat-white.png
- *     被对手挡住 → 立即停闪
+ *   - 开关开着：白方 3 子 → 第三颗棋子彻底落稳后才开始闪（约 2.6s）：3 枚白子脉冲发光 + 空位光球，不画线；截图 threat-white.png
+ *   - 同一组 3 颗棋子（同一条线）一局只提示一次：对手没挡，后面再收到状态也不重闪
+ *   - 被对手在空位挡住 → 提示立即停止
  *   - 棕方 3 子 → 用棕色闪（0x8a4b22，不是白色金 0xffc247）；截图 threat-brown.png
  */
 const { spawn } = require('child_process');
@@ -160,42 +161,53 @@ async function main() {
     await botMove(bcols[1].x, bcols[1].z, 'B2');
     d = await dbg();
     ok(d.threats.length === 0, '2 子时还没有快赢线路（不闪）');
-    await clickCol(wpt, 'W3');
+
+    // 第三颗棋子：先确认「还在下落时还没开始闪」
+    await clickAt(wpt.px, wpt.py);
+    await waitFor(() => ev(page, 'window.__scf.getState().moveCount === 5'), 'W3 state');
+    const mid = await dbg();
+    ok(mid.falling > 0, `第三颗棋子还在下落（falling=${mid.falling}）`);
+    ok(mid.threatFx.length === 0, '棋子还没彻底落下 → 三连提示还没开始闪');
+    ok(mid.threatPending === true, '已排队等落稳（threatPending=true）');
+    await waitFor(() => ev(page, 'window.__scf.getDebug().falling === 0'), 'W3 settle', 12000);
+    mv = 5;
+    await sleep(120);
 
     await waitFor(async () => { const x = await dbg(); return x.threats.length >= 1 && x.threatFx.length >= 1; }, 'white threat fx', 5000);
-    await sleep(150);
     d = await dbg();
     const thW = d.threats.find((t) => t.player === 1);
     const fxW = d.threatFx.find((f) => f.player === 1);
     console.log('   white threat:', JSON.stringify(thW && { player: thW.player, empty: thW.empty }), '| fx:', JSON.stringify(fxW));
     ok(!!thW, 'threats 里有白方快赢线路（player=1）');
     ok(thW.empty[0] === wcol.x && thW.empty[2] === wcol.z && thW.empty[1] === 3, '空位是白方那根柱的第 4 层（可落）');
-    ok(!!fxW, 'threatFx 里有白方闪烁效果');
-    ok(fxW.lineHex === 0xffb937, '白方提示线是金橙色 0xffb937');
+    ok(!!fxW, '落稳后才出现 threatFx（白方闪烁效果）');
     ok(fxW.stoneEmissive === 0xffc247, '白方 3 子用金色发光 0xffc247');
-    ok(fxW.markOpacity > 0 || fxW.opacity >= 0, '空位光球 / 线 有透明度动画（markOpacity=' + fxW.markOpacity + ' opacity=' + fxW.opacity + '）');
+    ok(fxW.markEmissive === 0xffc96a, '空位光球是暖金色 0xffc96a');
+    ok(!('lineHex' in fxW), '不画线了（threatFx 里没有 lineHex）');
 
     // 脉冲：多采几次
     const smpW = [];
-    for (let i = 0; i < 6; i++) { const x = await dbg(); smpW.push({ o: x.threatFx[0] ? x.threatFx[0].opacity : 0, s: x.threatFx[0] ? x.threatFx[0].stoneIntensity : 0 }); await sleep(140); }
-    console.log('   白方提示闪烁采样 opacity:', smpW.map((p) => p.o).join(' → '));
-    const maxO = Math.max(...smpW.map((p) => p.o)), minO = Math.min(...smpW.map((p) => p.o));
-    ok(maxO - minO > 0.15, `提示线在闪烁（opacity ${minO} → ${maxO}）`);
-    const maxS = Math.max(...smpW.map((p) => p.s)), minS = Math.min(...smpW.map((p) => p.s));
-    ok(maxS - minS > 0.15, `3 枚白子也在闪（emissiveIntensity ${minS} → ${maxS}）`);
+    for (let i = 0; i < 6; i++) { const x = await dbg(); smpW.push({ o: x.threatFx[0] ? x.threatFx[0].markOpacity : 0, s: x.threatFx[0] ? x.threatFx[0].stoneIntensity : 0 }); await sleep(140); }
+    console.log('   白方闪烁采样 markOpacity:', smpW.map((p) => p.o).join(' → '), '| stoneIntensity:', smpW.map((p) => p.s).join(' → '));
+    ok(Math.max(...smpW.map((p) => p.o)) - Math.min(...smpW.map((p) => p.o)) > 0.12, '空位光球在闪烁（markOpacity 有高有低）');
+    ok(Math.max(...smpW.map((p) => p.s)) - Math.min(...smpW.map((p) => p.s)) > 0.15, '3 枚白子在闪烁（emissiveIntensity 有高有低）');
 
-    await waitFor(async () => { const x = await dbg(); return x.threatFx.length > 0 && x.threatFx[0].opacity > 0.65; }, 'white bright frame', 3000);
+    await waitFor(async () => { const x = await dbg(); return x.threatFx.length > 0 && x.threatFx[0].stoneIntensity > 0.6; }, 'white bright frame', 3000);
     await shot('threat-white');
 
-    // 2.6s 后自动消失
+    // 2.6s 后自动消失；同一组 3 子只提示一次
     await waitFor(async () => (await dbg()).threatFx.length === 0, 'white fx expires', 6000);
     d = await dbg();
     ok(d.threats.length >= 1 && d.threatFx.length === 0, '闪约 2.6s 后自动停（threats 还在，threatFx 空）');
+    ok(d.announcedThreats.includes(thW.key), '这条线已记入 announcedThreats（提示过）');
 
-    // 对手挡住 → 立即停
-    await botMove(wcol.x, wcol.z, 'B3-block');
-    await waitFor(async () => { const x = await dbg(); return x.threats.length === 0 && x.threatFx.length === 0; }, 'blocked threat gone', 4000);
-    ok(true, '对手在空位落子挡住 → threats 清零（threatFx 也为空）');
+    // 对手没堵（下别处）→ 再收到状态也不再提示
+    await botMove(bcols[0].x, bcols[0].z, 'B3-miss');
+    await waitFor(() => ev(page, 'window.__scf.getDebug().falling === 0'), 'B3-miss settle', 12000);
+    await sleep(400);
+    d = await dbg();
+    ok(d.threats.some((t) => t.key === thW.key), '白方快赢线路还在（对手没挡）');
+    ok(d.threatFx.length === 0, '同一条线 · 同样 3 颗子 → 对手没挡也不再提示（只提示一次）');
     await leave();
 
     // ================= B) 棕方威胁 =================
@@ -222,7 +234,6 @@ async function main() {
     await botMove(BC.x, BC.z, 'B3');
 
     await waitFor(async () => { const x = await dbg(); return x.threats.length >= 1 && x.threatFx.length >= 1; }, 'brown threat fx', 5000);
-    await sleep(150);
     d = await dbg();
     const thB = d.threats.find((t) => t.player === 2);
     const fxB = d.threatFx.find((f) => f.player === 2);
@@ -231,14 +242,28 @@ async function main() {
     ok(thB.empty[0] === 3 && thB.empty[2] === 3 && thB.empty[1] === 3, '空位是棕方那根柱的第 4 层');
     ok(!!fxB, 'threatFx 里有棕方闪烁效果');
     ok(fxB.stoneEmissive === 0x8a4b22, '棕方 3 子用暖棕发光 0x8a4b22（不是白方金 0xffc247）');
-    ok(fxB.lineHex === 0xff9a3c, '棕方提示线是亮橙色 0xff9a3c');
+    ok(fxB.markEmissive === 0xffa14a, '空位光球是暖橙色 0xffa14a');
     ok(fxB.stoneEmissive !== 0xffc247, '棕方提示不会染成白方的金色');
     const smpB = [];
-    for (let i = 0; i < 6; i++) { const x = await dbg(); smpB.push(x.threatFx[0] ? x.threatFx[0].opacity : 0); await sleep(140); }
-    console.log('   棕方提示闪烁采样 opacity:', smpB.join(' → '));
-    ok(Math.max(...smpB) - Math.min(...smpB) > 0.15, '棕方提示线也在闪烁');
-    await waitFor(async () => { const x = await dbg(); return x.threatFx.length > 0 && x.threatFx[0].opacity > 0.65; }, 'brown bright frame', 3000);
+    for (let i = 0; i < 6; i++) { const x = await dbg(); smpB.push(x.threatFx[0] ? x.threatFx[0].stoneIntensity : 0); await sleep(140); }
+    console.log('   棕方提示闪烁采样 stoneIntensity:', smpB.join(' → '));
+    ok(Math.max(...smpB) - Math.min(...smpB) > 0.15, '棕方提示也在闪烁');
+    await waitFor(async () => { const x = await dbg(); return x.threatFx.length > 0 && x.threatFx[0].stoneIntensity > 0.6; }, 'brown bright frame', 3000);
     await shot('threat-brown');
+
+    // 白方在空位挡住 → 立即停
+    const blockPt = await ev(page, 'window.__scf.findColumnPoint(3, 3)');
+    if (blockPt) {
+      await clickAt(blockPt.x, blockPt.y);
+      await waitFor(() => ev(page, 'window.__scf.getState().moveCount === 7'), 'white block move', 6000);
+      await waitFor(() => ev(page, 'window.__scf.getDebug().falling === 0'), 'block settle', 12000);
+      await sleep(200);
+      d = await dbg();
+      ok(d.threats.length === 0, '白方在空位落子 → 棕方快赢线路被挡住（threats 清零）');
+      ok(d.threatFx.length === 0, '被挡 → 闪烁立即停止（threatFx 空）');
+    } else {
+      console.log('   (跳过挡子断言：默认视角下 (3,3) 不可点)');
+    }
 
     console.log(`\n三连提示测试全部通过（${passed} 项）`);
   } finally {
