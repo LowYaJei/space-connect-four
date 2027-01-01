@@ -148,6 +148,15 @@ function chooseAiMove(board, options = {}) {
   // 1) 能一步成四 → 直接赢（所有难度都会）
   if (rootMoves[0].win) return { x: rootMoves[0].x, z: rootMoves[0].z };
 
+  // 2) 对手有「一步赢」的快赢线路（3 子 + 1 个可落空位 —— 也就是三连提示会亮的局面）：
+  //    不管哪个难度，都必须去堵一个空位（多个威胁就随机选一个），
+  //    不然低难度的「手滑」在这种局面会看起来像放水。
+  const oppWins = orderedMoves(b, opp).filter((m) => m.win);
+  if (oppWins.length) {
+    const pick = oppWins[Math.floor(rng() * oppWins.length)];
+    return { x: pick.x, z: pick.z };
+  }
+
   deadline = Date.now() + timeBudget;
   nodeCount = 0;
 
