@@ -180,8 +180,11 @@ async function main() {
     // 「再来一局」还能点
     await ev(page, `document.getElementById('btn-rematch').click()`);
     await waitFor(() => ev(page, "window.__scf.getState().status === 'playing' && window.__scf.getState().moveCount === 0"), 'rematch');
+    await waitFor(() => ev(page, 'window.__scf.getDebug().resultHidden === true'), 'result hidden after slide', 3000);
     ok(await ev(page, 'document.getElementById("result").classList.contains("hidden")'), '点「再来一局」→ 面板隐藏、重新开局');
-    await sleep(400);
+    await waitFor(() => ev(page, 'window.__scf.getDebug().rematchFx === null'), 'rematch flight done', 8000);
+    await waitFor(() => ev(page, 'window.__scf.getDebug().cameraTween === false'), 'rematch tween', 8000);
+    await sleep(300);
     await shot('10-result-rematch');
 
     console.log(`\n手机端结算面板测试全部通过（${passed} 项）`);
