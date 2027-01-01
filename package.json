@@ -19,7 +19,8 @@
     "test:rotate": "node test/rotate.test.js",
     "test:glow": "node test/glow.test.js",
     "test:options": "node test/options.test.js",
-    "test:threat": "node test/threat.test.js"
+    "test:threat": "node test/threat.test.js",
+    "test:starter": "node test/starter.test.js"
   },
   "engines": {
     "node": ">=18"
