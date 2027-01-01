@@ -1052,13 +1052,17 @@ function updateGlow(now) {
 
 /* ============================================================
    三连提示（可选）：某方有「3 子 + 1 个可落空位」的快赢线路时，
-   让那条线 / 那 3 枚棋子 / 空位 闪一会儿，提醒双方这里有快赢的线路。
+   让那 3 枚棋子 + 空位 闪一会儿，提醒双方这里有快赢的线路。
    只在房间选项 threatHint=true（房主开局前决定）时生效。
+   - 等第三颗棋子彻底落稳（falling 清空）才开始闪；
+   - 同样的 3 颗棋子（同一条线）一局只提示一次（对手没挡也不再提示）；
+   - 只闪烁（3 子脉冲发光 + 空位光球），不画线。
    ============================================================ */
 let threatFx = [];
-let threatSegGeo = null; // 共享的细圆柱段几何体（提示线用，按段缩放/旋转）
-const THREAT_FLASH_MS = 2600; // 每条线每次闪多久
-const THREAT_HZ = 2.2;        // 闪烁频率
+let pendingThreatSync = false;    // 棋子还在下落：等落稳再开始闪
+let announcedThreats = new Set(); // 本局已提示过的快赢线路 key（同一组 3 子只提示一次）
+const THREAT_FLASH_MS = 2600;     // 每次闪多久
+const THREAT_HZ = 2.2;            // 闪烁频率
 
 function threatKeyOf(th) {
   return th.player + ':' + th.cells.map(([x, y, z]) => idx(x, y, z)).sort((a, b) => a - b).join(',');
@@ -1093,48 +1097,26 @@ function findThreatLines(board) {
 
 function spawnThreatFlash(th, now) {
   const white = th.player === 1;
-  const lineColor = white ? 0xffb937 : 0xff9a3c;
+  const glowColor = white ? 0xffc96a : 0xffa14a;
   const stoneColor = white ? COL_GLOW : COL_GLOW_BROWN;
-  const pts = th.cells.map(([x, y, z]) => new THREE.Vector3(wx(x), restY(y), wz(z)));
-  // 用细圆柱段拼成一条看得清的发光条（1px 的 Line 太细；竖线还穿过球心）
-  // depthTest:false → 画在棋子上面（否则竖线会被 3 枚棋子挡住看不见）
-  const mat = new THREE.MeshBasicMaterial({ color: lineColor, transparent: true, opacity: 0, depthWrite: false, depthTest: false });
-  if (!threatSegGeo) threatSegGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
-  const segs = [];
-  const up = new THREE.Vector3(0, 1, 0);
-  for (let i = 0; i < pts.length - 1; i++) {
-    const a = pts[i], b = pts[i + 1];
-    const dir = new THREE.Vector3().subVectors(b, a);
-    const len = dir.length();
-    dir.normalize();
-    const seg = new THREE.Mesh(threatSegGeo, mat);
-    seg.position.copy(a).add(b).multiplyScalar(0.5);
-    seg.quaternion.setFromUnitVectors(up, dir);
-    seg.scale.set(0.045, len, 0.045);
-    seg.renderOrder = 20;
-    scene.add(seg);
-    segs.push(seg);
-  }
 
-  // 空位处放一个半透明光球：一眼看出「这里落子就能赢」
-  const markMat = new THREE.MeshBasicMaterial({ color: lineColor, transparent: true, opacity: 0, depthWrite: false });
+  // 空位处放一个半透明「准落子」光球：一眼看出「这里落子就能赢」（它也在闪）
+  const markMat = new THREE.MeshBasicMaterial({ color: glowColor, transparent: true, opacity: 0, depthWrite: false });
   const mark = new THREE.Mesh(pieceGeo, markMat);
   mark.position.set(wx(th.empty[0]), restY(th.empty[1]), wz(th.empty[2]));
   mark.renderOrder = 6;
   scene.add(mark);
 
-  // 那 3 枚棋子本身也按它们自己的颜色闪（竖线时线段被球挡住，靠这个也看得见）
+  // 那 3 枚棋子按它们自己的颜色脉冲发光 —— 「闪烁」本体
   const stones = [];
   for (const [x, y, z] of th.cells) {
     const m = pieceMeshes.get(idx(x, y, z));
     if (m) { m.material.emissive.setHex(stoneColor); stones.push(m); }
   }
-  threatFx.push({ key: th.key, player: th.player, segs, mat, mark, markMat, stones, start: now });
+  threatFx.push({ key: th.key, player: th.player, mark, markMat, stones, start: now });
 }
 
 function disposeThreatFx(fx) {
-  for (const seg of fx.segs) scene.remove(seg);
-  fx.mat.dispose();
   scene.remove(fx.mark);
   fx.markMat.dispose();
   for (const m of fx.stones) {
@@ -1158,24 +1140,40 @@ function updateThreatFx(now) {
     if (ms >= THREAT_FLASH_MS) { disposeThreatFx(fx); threatFx.splice(i, 1); continue; }
     const fade = Math.min(1, (THREAT_FLASH_MS - ms) / 350); // 结尾 0.35s 淡出
     const blink = 0.5 + 0.5 * Math.sin((ms / 1000) * Math.PI * 2 * THREAT_HZ);
-    fx.mat.opacity = (0.15 + blink * 0.75) * fade;
     fx.markMat.opacity = (0.08 + blink * 0.34) * fade;
     fx.mark.scale.setScalar(1 + 0.09 * blink);
     for (const m of fx.stones) m.material.emissiveIntensity = (0.12 + blink * 0.8) * fade;
   }
 }
 
-/** 状态更新后调用：只让「当前仍存在」的快赢线路闪烁；被挡住 / 开关没开就清掉 */
+/** 状态更新后调用：
+ *  - 已经不存在（被挡 / 赢了）的线路立刻停闪；
+ *  - 新的快赢线路要等第三颗棋子彻底落稳（falling 清空）再开始闪（见 finishThreatSync）；
+ *  - 同一条线（同样的 3 颗棋子）一局只提示一次。 */
 function syncThreatHints(st) {
-  if (!st || !st.threatHint || st.status !== 'playing') { clearThreatFx(); return; }
+  if (!st || !st.threatHint || st.status !== 'playing') {
+    clearThreatFx();
+    pendingThreatSync = false;
+    return;
+  }
   const threats = findThreatLines(st.board);
   const keys = new Set(threats.map((t) => t.key));
   for (let i = threatFx.length - 1; i >= 0; i--) {
     if (!keys.has(threatFx[i].key)) { disposeThreatFx(threatFx[i]); threatFx.splice(i, 1); }
   }
+  if (falling.length === 0) finishThreatSync();
+  else pendingThreatSync = true; // 第三颗棋子还在下落 → 等落稳再闪
+}
+
+/** 棋子彻底落稳后：给「这一局还没提示过」的快赢线路开始闪烁 */
+function finishThreatSync() {
+  pendingThreatSync = false;
+  if (!state || !state.threatHint || state.status !== 'playing') return;
   const now = performance.now();
-  for (const th of threats) {
+  for (const th of findThreatLines(state.board)) {
+    if (announcedThreats.has(th.key)) continue; // 同一组 3 子只提示一次
     if (threatFx.some((f) => f.key === th.key)) continue;
+    announcedThreats.add(th.key);
     spawnThreatFlash(th, now);
   }
 }
@@ -1758,6 +1756,8 @@ function onState(st) {
     pendingEndSeq = -1;
     clearWinFx();
     clearThreatFx();
+    announcedThreats.clear();
+    pendingThreatSync = false;
     hideResult();
     resetCameraToDefault(true);
   }
@@ -1925,6 +1925,8 @@ function goHome() {
 
   clearWinFx();
   clearThreatFx();
+  announcedThreats.clear();
+  pendingThreatSync = false;
   reconcileBoard(new Array(CELLS).fill(0));
   hideResult();
   setHover(null);
@@ -2279,6 +2281,9 @@ function animate() {
 
   updateFalling(dt);
 
+  // 三连提示要等棋子彻底落稳（弹跳结束、falling 清空）才开始闪
+  if (pendingThreatSync && falling.length === 0) finishThreatSync();
+
   // 结算演示：等最后一枚棋子落稳后再开始（发光 + 自动取景）
   if (pendingEndState && pendingEndSeq === roundSeq && falling.length === 0) {
     const st = pendingEndState;
@@ -2360,15 +2365,16 @@ window.__scf = {
     threats: state && state.board ? findThreatLines(state.board).map((t) => ({
       player: t.player, key: t.key, empty: t.empty, cells: t.cells,
     })) : [],
+    threatPending: pendingThreatSync,
+    announcedThreats: Array.from(announcedThreats),
     threatFx: threatFx.map((f) => ({
       key: f.key,
       player: f.player,
       ms: Math.round(performance.now() - f.start),
-      opacity: +f.mat.opacity.toFixed(3),
       markOpacity: +f.markMat.opacity.toFixed(3),
       stoneIntensity: f.stones.length ? +f.stones[0].material.emissiveIntensity.toFixed(3) : 0,
       stoneEmissive: f.stones.length ? f.stones[0].material.emissive.getHex() : 0,
-      lineHex: f.mat.color.getHex(),
+      markEmissive: f.markMat.color.getHex(),
     })),
   }),
   getFalling: () => falling.map((f) => ({
