@@ -342,9 +342,12 @@ async function main() {
     st = await evalJs(A, 'window.__scf.getState()');
     ok(st.starter === 1 && st.turn === 1, '换先：棕方先手');
     ok(st.board.every((v) => v === 0), '棋盘已清空');
+    // 再来一局过场：结算框下滑 → 棋子分层飞上天（≈2s）→ 视角转回初始
+    await waitFor(() => evalJs(A, 'window.__scf.getDebug().rematchFx === null'), '再来一局过场结束', 8000);
+    await waitFor(() => evalJs(A, 'window.__scf.getDebug().cameraTween === false'), '再来一局镜头归位', 8000);
     ok(await evalJs(A, "document.getElementById('result').classList.contains('hidden')"), '结算面板已隐藏');
     await front(A);
-    await sleep(1200);
+    await sleep(300);
     await shot(A, 'rematch');
 
     console.log('\n6) 视角自由旋转 / 缩放');
