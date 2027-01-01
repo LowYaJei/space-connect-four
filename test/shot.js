@@ -124,7 +124,9 @@ async function main() {
     // 再来一局 → 换先；然后测缩放范围
     await ev(page, "document.getElementById('btn-rematch').click()");
     await waitFor(() => ev(page, 'window.__scf.getState().status === "playing" && window.__scf.getState().moveCount === 0'), 'rematch');
-    await sleep(1400);
+    await waitFor(() => ev(page, 'window.__scf.getDebug().rematchFx === null'), 'rematch flight', 8000);
+    await waitFor(() => ev(page, 'window.__scf.getDebug().cameraTween === false'), 'rematch tween', 8000);
+    await sleep(400);
 
     // 滚轮拉远到最大
     for (let i = 0; i < 10; i++) {
