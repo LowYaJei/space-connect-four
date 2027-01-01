@@ -114,6 +114,8 @@ const AI_LEVEL_NAMES = ['', '简单', '普通', '困难'];
 let aiLevelPref = 3;        // 人机对战难度偏好（1 简单 / 2 普通 / 3 困难），存 localStorage
 let threatHintPref = false; // 三连提示开关偏好（房主开局前决定），存 localStorage
 let soloStarterPref = 0;    // 人机对战先手偏好：0 我先手 / 1 电脑先手，存 localStorage
+let rematchFx = null;           // 再来一局过场：{ code, start, items, total }（棋子分层错峰飞上天）
+let rematchResultTimer = null;  // 结算框下滑后真正隐藏的计时器
 
 // ---------- Three.js 状态 ----------
 let renderer, scene, camera, controls, clock;
@@ -1376,6 +1378,7 @@ function canPlayNow() {
     state.turn === myIndex &&
     !pendingMove &&
     !cameraTween &&
+    !rematchFx &&
     myIndex >= 0
   );
 }
@@ -1760,6 +1763,11 @@ function onState(st) {
     st.moveCount === 0 &&
     (!prev || prev.code !== st.code || prev.moveCount !== 0 || prev.status === 'waiting');
 
+  // 「再来一局」：同一房间、上一局刚结束（over 且有棋子）→ 新一局 moveCount=0
+  const isRematch =
+    isNewRound && !!prev && prev.code === st.code && prev.status === 'over' && prev.moveCount > 0 &&
+    st.status === 'playing';
+
   if (isNewRound) {
     roundSeq++;
     scheduledWinKey = '';
@@ -1769,15 +1777,24 @@ function onState(st) {
     clearThreatFx();
     announcedThreats.clear();
     pendingThreatSync = false;
-    hideResult();
-    resetCameraToDefault(true);
+    if (isRematch && pieceMeshes.size > 0 && !rematchFx) {
+      // 过场：结算框下滑 → 棋子分层错峰飞上天 → 飞完才把视角转回初始
+      startRematchTransition(st);
+    } else {
+      hideResult();
+      resetCameraToDefault(true);
+    }
+  } else if (rematchFx) {
+    // 过场途中来了新 state（比如客人先手 / 电脑先手已经落子）→ 立刻收尾，把最新棋盘同步上来
+    finishRematchFx();
   }
 
-  reconcileBoard(st.board);
+  if (!rematchFx) reconcileBoard(st.board);
   setHover(null);
   setScreen('game');
   refreshHud();
   syncThreatHints(st);
+  if (rematchFx) dom.hintText.textContent = '新的一局开始…';
 
   // 手机竖屏进对局：如果自动横屏被浏览器拒绝，提示一次怎么手动横屏
   if (!landscapeHintShown && IS_MOBILE && window.innerHeight > window.innerWidth) {
@@ -1832,6 +1849,7 @@ function presentWin(st) {
   dom.resultSub.textContent = `${lineTypeName(st.winLine)} · ${st.winner === 0 ? '白' : '棕'}色棋子连成一线`;
   dom.btnRematch.disabled = false;
   dom.btnRematch.textContent = '再来一局';
+  dom.result.classList.remove('leaving');
   dom.result.classList.remove('hidden');
   dom.hint.classList.add('hidden');
   dom.toolbar.classList.add('hidden');
@@ -1842,15 +1860,145 @@ function presentDraw() {
   dom.resultSub.textContent = '棋盘已满，双方都没能连成四子。';
   dom.btnRematch.disabled = false;
   dom.btnRematch.textContent = '再来一局';
+  dom.result.classList.remove('leaving');
   dom.result.classList.remove('hidden');
   dom.hint.classList.add('hidden');
   dom.toolbar.classList.add('hidden');
 }
 
 function hideResult() {
+  clearTimeout(rematchResultTimer);
+  rematchResultTimer = null;
+  dom.result.classList.remove('leaving');
   dom.result.classList.add('hidden');
   dom.btnRematch.disabled = false;
   dom.btnRematch.textContent = '再来一局';
+}
+
+/* ============================================================
+   再来一局过场（收到新一局 state 时触发）
+   ① 结算框（你赢了 / 你输了）向下滑出画面
+   ② 旧棋子从最高层到最底层依次起飞，层内随机顺序、每枚错峰；
+      各自加速往天上飞（后段淡出），整段 ≈ 2s
+   ③ 飞完立刻把镜头缓动回初始视角（900ms）
+   过场期间不能落子（canPlayNow 检查 rematchFx）；若过场中对手 / 电脑已经落子
+   （新 state 到达），立刻收尾并把最新棋盘同步上来。
+   ============================================================ */
+const REMATCH_FLIGHT_TOTAL = 2000; // 最后一批棋子的起飞时刻（整体 ≈ 2s 飞完）
+const REMATCH_RESULT_MS = 320;     // 结算框下滑动画时长
+const REMATCH_FADE_FROM = 0.62;    // 飞行进度超过这个值开始淡出
+
+function startRematchTransition(st) {
+  controls.enabled = false; // 过场期间不让人拖视角（飞完会自动转回初始视角）
+  // ① 结算框向下滑出（CSS 动画 .leaving），动画播完再真正隐藏
+  dom.result.classList.remove('hidden');
+  dom.result.classList.add('leaving');
+  clearTimeout(rematchResultTimer);
+  rematchResultTimer = setTimeout(() => {
+    rematchResultTimer = null;
+    dom.result.classList.add('hidden');
+    dom.result.classList.remove('leaving');
+    dom.btnRematch.disabled = false;
+    dom.btnRematch.textContent = '再来一局';
+  }, REMATCH_RESULT_MS);
+
+  // ② 收集旧棋子 → 按层（y=3 最高 → y=0 最低），层内 Fisher–Yates 洗牌 → 依次错峰起飞
+  const layers = [[], [], [], []];
+  for (const [i, mesh] of pieceMeshes.entries()) layers[Math.floor(i / (SIZE * SIZE))].push({ i, mesh });
+  const ordered = [];
+  for (let y = SIZE - 1; y >= 0; y--) {
+    const layer = layers[y];
+    for (let k = layer.length - 1; k > 0; k--) {
+      const j = Math.floor(Math.random() * (k + 1));
+      [layer[k], layer[j]] = [layer[j], layer[k]];
+    }
+    ordered.push(...layer);
+  }
+  const n = ordered.length;
+  const span = Math.max(0, REMATCH_FLIGHT_TOTAL - 680); // 最后一批的起飞时间（留 ~0.68s 飞行）
+  const items = ordered.map((it, idx) => {
+    const mesh = it.mesh;
+    mesh.material.transparent = true;
+    return {
+      i: it.i,
+      mesh,
+      delay: n > 1 ? (idx / (n - 1)) * span : 400, // 每枚的起飞时刻都不同 → 上层先、下层后
+      dur: 540 + Math.random() * 190,              // 每枚飞行时间也略有不同
+      fromX: mesh.position.x,
+      fromY: mesh.position.y,
+      fromZ: mesh.position.z,
+      driftX: (Math.random() - 0.5) * 1.1,
+      driftZ: (Math.random() - 0.5) * 1.1,
+      spinX: (Math.random() - 0.5) * 5,
+      spinZ: (Math.random() - 0.5) * 5,
+      rise: 15 + Math.random() * 6,
+    };
+  });
+  const total = items.reduce((m, it) => Math.max(m, it.delay + it.dur), 0);
+  rematchFx = { code: st.code, start: performance.now(), items, total };
+  dom.hintText.textContent = '新的一局开始…';
+}
+
+function updateRematchFx(now) {
+  if (!rematchFx) return;
+  const fx = rematchFx;
+  const t = now - fx.start;
+  let allDone = true;
+  for (const it of fx.items) {
+    const ms = t - it.delay;
+    if (ms < 0) { allDone = false; continue; }
+    const p = Math.min(1, ms / it.dur);
+    if (p < 1) allDone = false;
+    const e = p * p; // 越飞越快（加速上升）
+    it.mesh.position.set(it.fromX + it.driftX * p, it.fromY + e * it.rise, it.fromZ + it.driftZ * p);
+    it.mesh.rotation.x = it.spinX * p;
+    it.mesh.rotation.z = it.spinZ * p;
+    it.mesh.material.opacity = p <= REMATCH_FADE_FROM ? 1 : Math.max(0, 1 - (p - REMATCH_FADE_FROM) / (1 - REMATCH_FADE_FROM));
+  }
+  if (allDone || t >= fx.total + 60) finishRematchFx();
+}
+
+/** 结束过场（正常飞完 / 被新 state 打断）：清掉旧棋子 → 同步最新棋盘 → 视角马上归位 */
+function finishRematchFx() {
+  const fx = rematchFx;
+  if (!fx) return;
+  rematchFx = null;
+  clearTimeout(rematchResultTimer);
+  rematchResultTimer = null;
+  dom.result.classList.remove('leaving');
+  dom.result.classList.add('hidden');
+  dom.btnRematch.disabled = false;
+  dom.btnRematch.textContent = '再来一局';
+  for (const it of fx.items) {
+    if (pieceMeshes.get(it.i) === it.mesh) pieceMeshes.delete(it.i);
+    if (it.mesh.parent) scene.remove(it.mesh);
+    const pi = pickables.indexOf(it.mesh);
+    if (pi >= 0) pickables.splice(pi, 1);
+    it.mesh.material.dispose();
+  }
+  for (let i = falling.length - 1; i >= 0; i--) if (!falling[i].mesh.parent) falling.splice(i, 1);
+  if (state) {
+    reconcileBoard(state.board); // 正常飞完 → 空棋盘；被新 state 打断 → 补上刚落下的棋子
+    resetCameraToDefault(true);  // 飞完立刻转动视角回初始视角（900ms 缓动）
+    refreshHud();
+  }
+}
+
+/** 回首页 / 离开房间时取消过场并清理干净 */
+function cancelRematchFx() {
+  if (rematchFx) {
+    for (const it of rematchFx.items) {
+      if (pieceMeshes.get(it.i) === it.mesh) pieceMeshes.delete(it.i);
+      if (it.mesh.parent) scene.remove(it.mesh);
+      const pi = pickables.indexOf(it.mesh);
+      if (pi >= 0) pickables.splice(pi, 1);
+      it.mesh.material.dispose();
+    }
+    rematchFx = null;
+  }
+  clearTimeout(rematchResultTimer);
+  rematchResultTimer = null;
+  dom.result.classList.remove('leaving');
 }
 
 /* ============================================================
@@ -1933,6 +2081,7 @@ function goHome() {
   myIndex = -1;
   pendingMove = false;
   cameraTween = null;
+  cancelRematchFx();
 
   clearWinFx();
   clearThreatFx();
@@ -2390,6 +2539,8 @@ function animate() {
     else presentDraw();
   }
 
+  updateRematchFx(now); // 再来一局过场：棋子逐层错峰飞上天 → 飞完视角归位
+
   if (!cameraTween) {
     applyCameraLimits();
     controls.update();
@@ -2441,6 +2592,20 @@ window.__scf = {
     hover: hoverCol ? hoverCol.key : null,
     touchPinned,
     falling: falling.length,
+    pieceCount: pieceMeshes.size,
+    rematchFx: rematchFx ? {
+      code: rematchFx.code,
+      ms: Math.round(performance.now() - rematchFx.start),
+      total: Math.round(rematchFx.total),
+      count: rematchFx.items.length,
+      layers: rematchFx.items.map((it) => Math.floor(it.i / (SIZE * SIZE))),
+      cells: rematchFx.items.map((it) => [it.i % SIZE, Math.floor(it.i / (SIZE * SIZE)), Math.floor(it.i / SIZE) % SIZE]),
+      delays: rematchFx.items.map((it) => Math.round(it.delay)),
+      ys: rematchFx.items.map((it) => +it.mesh.position.y.toFixed(2)),
+      opacities: rematchFx.items.map((it) => +it.mesh.material.opacity.toFixed(2)),
+    } : null,
+    resultLeaving: dom.result.classList.contains('leaving'),
+    resultHidden: dom.result.classList.contains('hidden'),
     fov: camera.fov,
     aspect: camera.aspect,
     transport: usingHttp ? 'http' : 'ws',
