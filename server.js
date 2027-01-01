@@ -27,7 +27,7 @@ const {
   findWinLine,
   lowestEmpty,
 } = require('./game-logic');
-const { chooseAiMove } = require('./ai');
+const { chooseAiMove, LEVELS: AI_LEVELS } = require('./ai');
 
 const PORT = Number(process.env.PORT) || 8000;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -222,6 +222,8 @@ function newRoom() {
     winLine: null,
     moveCount: 0,
     lastMove: null,
+    threatHint: false, // 三连提示：3 子 + 1 可落空位 → 那条线闪烁（房主开局前决定）
+    aiLevel: 3,        // 人机对战难度：1 简单 / 2 普通 / 3 困难（当前最高档）
   };
   rooms.set(room.code, room);
   return room;
@@ -251,6 +253,8 @@ function publicState(room) {
     winLine: room.winLine,
     moveCount: room.moveCount,
     lastMove: room.lastMove,
+    threatHint: !!room.threatHint,
+    aiLevel: room.solo ? room.aiLevel : 0,
   };
 }
 
@@ -359,6 +363,7 @@ function leaveRoom(ws) {
 function handleCreate(ws, msg) {
   leaveRoom(ws);
   const room = newRoom();
+  room.threatHint = !!msg.threatHint; // 房主在首页的「三连提示」开关（等待时还能再改）
   addPlayer(room, ws, msg.name);
   broadcast(room);
   console.log(`[room ${room.code}] created by ${sanitizeName(msg.name)}`);
@@ -390,13 +395,21 @@ function handleSolo(ws, msg) {
   leaveRoom(ws);
   const room = newRoom();
   room.solo = true;
+  room.aiLevel = normalizeAiLevel(msg.difficulty);
+  room.threatHint = !!msg.threatHint;
   addPlayer(room, ws, msg.name); // index 0 = 玩家（白方先手）
   const aiWs = { readyState: 1, send() {} };
   addPlayer(room, aiWs, '电脑'); // index 1 = 电脑（棕方）
   room.starter = 0;
   resetRound(room);
   broadcast(room);
-  console.log(`[room ${room.code}] solo game created by ${sanitizeName(msg.name)}`);
+  console.log(`[room ${room.code}] solo game created by ${sanitizeName(msg.name)} (难度: ${(AI_LEVELS[room.aiLevel] || {}).name || room.aiLevel}, 三连提示: ${room.threatHint ? 'on' : 'off'})`);
+}
+
+/** 难度归一化：1 简单 / 2 普通 / 3 困难（默认 3 = 原来的最高强度） */
+function normalizeAiLevel(v) {
+  const n = Number(v);
+  return AI_LEVELS[n] ? n : 3;
 }
 
 /** 轮到电脑（turn=1）时，延迟一下再算一步（用 ai.js 的搜索，有水平） */
@@ -410,7 +423,7 @@ function scheduleAiMove(room) {
     if (rooms.get(room.code) !== room) return;
     if (room.status !== 'playing' || room.turn !== 1) return;
     try {
-      const mv = chooseAiMove(room.board, { timeBudget: 650 });
+      const mv = chooseAiMove(room.board, { level: room.aiLevel || 3 });
       if (!mv) return;
       handleMove(room.players[1].ws, { type: 'move', x: mv.x, z: mv.z });
     } catch (err) {
@@ -479,6 +492,22 @@ function handleRematch(ws) {
   if (room.solo) scheduleAiMove(room);
 }
 
+/** 房主在等待界面切换开局选项（目前只有三连提示）；开局后锁定 */
+function handleOption(ws, msg) {
+  const room = rooms.get(ws.roomCode || '');
+  const player = room && room.players.find((p) => p.ws === ws);
+  if (!room || !player) return fail(ws, '你当前不在任何房间中。');
+  if (room.status !== 'waiting') return fail(ws, '开局后不能再改设置了。');
+  if (player.index !== 0) return fail(ws, '只有房主可以设置开局选项。');
+  if (msg.key === 'threatHint') {
+    room.threatHint = !!msg.value;
+    broadcast(room);
+    console.log(`[room ${room.code}] option threatHint=${room.threatHint ? 'on' : 'off'}`);
+    return;
+  }
+  fail(ws, '未知选项。');
+}
+
 /** 统一的动作分发：WS 和 HTTP 轮询两种连接都用同一套房间逻辑 */
 function dispatch(ws, msg) {
   if (!msg || typeof msg.type !== 'string') return;
@@ -487,6 +516,7 @@ function dispatch(ws, msg) {
       case 'create': handleCreate(ws, msg); break;
       case 'join': handleJoin(ws, msg); break;
       case 'solo': handleSolo(ws, msg); break;
+      case 'option': handleOption(ws, msg); break;
       case 'move': handleMove(ws, msg); break;
       case 'rematch': handleRematch(ws); break;
       case 'leave': leaveRoom(ws); break;
