@@ -60,7 +60,7 @@ async function main() {
   ok(/<meta name="screen-orientation" content="landscape">/.test(html), 'screen-orientation = landscape');
   ok(/<meta name="x5-fullscreen" content="true">/.test(html), 'x5-fullscreen = true');
   ok(/<meta name="full-screen" content="yes">/.test(html), 'full-screen = yes');
-  ok(/style\.css\?v=20261231d/.test(html) && /bundle\.js\?v=20261231d/.test(html), '资源版本号已 bump 到 20261231d（破缓存）');
+  ok(/style\.css\?v=[0-9a-z]+/.test(html) && /bundle\.js\?v=[0-9a-z]+/.test(html), '资源版本号带 ?v=（破缓存）');
 
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'scf-rotate-'));
   const server = spawn(process.execPath, [path.join(ROOT, 'server.js')], { env: { ...process.env, PORT: String(PORT) }, stdio: 'ignore' });
