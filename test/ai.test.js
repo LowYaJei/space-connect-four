@@ -8,7 +8,7 @@
  *  - 真打：对随机对手 / 对「一步贪心」对手的胜率
  */
 const { CELLS, EMPTY, WHITE, BROWN, idx, lowestEmpty, findWinLine } = require('../game-logic');
-const { chooseAiMove } = require('../ai');
+const { chooseAiMove, LEVELS, DEFAULT_LEVEL } = require('../ai');
 
 let passed = 0;
 function ok(cond, label) {
@@ -173,6 +173,85 @@ console.log('\n4) 棋力：对随机 / 对一步贪心');
   chooseAiMove(b, { timeBudget: 650 });
   const ms = Date.now() - t;
   ok(ms < 1200, `单步思考耗时 ${ms}ms（预算 650ms）`);
+}
+
+// ---------- 5) 难度档位（1 简单 / 2 普通 / 3 困难） ----------
+console.log('\n5) 难度档位：1 简单 / 2 普通 / 3 困难（当前最高档）');
+{
+  ok(DEFAULT_LEVEL === 3, '默认难度 = 3（困难 = 原来的最高强度）');
+  ok(LEVELS[1] && LEVELS[2] && LEVELS[3], '三档都存在：简单 / 普通 / 困难');
+  ok(
+    LEVELS[1].maxDepth < LEVELS[2].maxDepth && LEVELS[2].maxDepth < LEVELS[3].maxDepth,
+    `搜索深度：简单 ${LEVELS[1].maxDepth} < 普通 ${LEVELS[2].maxDepth} < 困难 ${LEVELS[3].maxDepth}`
+  );
+  ok(
+    LEVELS[1].blunder > LEVELS[2].blunder && LEVELS[2].blunder > LEVELS[3].blunder && LEVELS[3].blunder === 0,
+    `失误率：简单 ${LEVELS[1].blunder} > 普通 ${LEVELS[2].blunder} > 困难 ${LEVELS[3].blunder}（困难 0 = 总是走最优）`
+  );
+}
+{
+  // 不传 level 等价于 level 3（同一局面 / 同一预算 / 固定 rng）
+  const b = new Uint8Array(CELLS);
+  place(b, 1, 0, 1, WHITE); place(b, 1, 1, 1, WHITE); place(b, 0, 0, 0, WHITE);
+  place(b, 2, 0, 2, BROWN); place(b, 2, 1, 2, BROWN);
+  const d = chooseAiMove(b, { timeBudget: 500, rng: () => 0.5 });
+  const l3 = chooseAiMove(b, { level: 3, timeBudget: 500, rng: () => 0.5 });
+  ok(d && l3 && d.x === l3.x && d.z === l3.z, '不传 level 与 level=3 的结果一致（默认 = 最高档）');
+}
+{
+  // 低档不手滑时（rng → 0.99）仍具备基本战术：一步赢必走、对方一步赢必挡
+  const wb = new Uint8Array(CELLS);
+  place(wb, 1, 0, 1, BROWN); place(wb, 1, 1, 1, BROWN); place(wb, 1, 2, 1, BROWN);
+  for (const lv of [1, 2, 3]) {
+    const m = chooseAiMove(wb, { level: lv, rng: () => 0.99 });
+    ok(m && m.x === 1 && m.z === 1, `难度 ${lv}：一步能赢就赢`);
+  }
+  const bb = new Uint8Array(CELLS);
+  place(bb, 2, 0, 0, WHITE); place(bb, 2, 1, 0, WHITE); place(bb, 2, 2, 0, WHITE);
+  for (const lv of [1, 2, 3]) {
+    const m = chooseAiMove(bb, { level: lv, rng: () => 0.99 });
+    ok(m && m.x === 2 && m.z === 0, `难度 ${lv}：对手一步能赢会去挡`);
+  }
+}
+{
+  // 简单档会「手滑」（rng → 0 必触发）：不选最优，但仍是合法走法
+  const b = new Uint8Array(CELLS);
+  place(b, 1, 0, 1, WHITE); place(b, 2, 0, 2, WHITE);
+  const best = chooseAiMove(b, { level: 1, rng: () => 0.99 });
+  const slip = chooseAiMove(b, { level: 1, rng: () => 0 });
+  ok(slip && slip.x >= 0 && slip.x < 4 && lowestEmpty(b, slip.x, slip.z) >= 0, '简单档手滑时仍返回合法走法');
+  ok(!(slip.x === best.x && slip.z === best.z), `简单档会手滑（不选最优）：最优 (${best.x},${best.z}) → 手滑 (${slip.x},${slip.z})`);
+  const hardA = chooseAiMove(b, { level: 3, rng: () => 0 });
+  const hardB = chooseAiMove(b, { level: 3, rng: () => 0.999 });
+  ok(hardA.x === hardB.x && hardA.z === hardB.z, '困难档不受 rng 影响（blunder=0 → 总是走最优解）');
+}
+{
+  // 强度梯度（固定种子的自对弈，rng 让 blunder 不触发）：困难 > 普通 > 简单
+  const mulberry32 = (a) => () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const duel = (whiteLv, brownLv, seed) => {
+    const rw = mulberry32(seed * 17), rb = mulberry32(seed * 17 + 777);
+    return playGame(
+      (b) => chooseAiMove(b, { level: whiteLv, player: WHITE, rng: rw }),
+      (b) => chooseAiMove(b, { level: brownLv, player: BROWN, rng: rb })
+    );
+  };
+  let hardWins = 0;
+  for (let s = 1; s <= 3; s++) {
+    if (duel(3, 2, s) === WHITE) hardWins++; // 困难执白 vs 普通执棕
+    if (duel(2, 3, s) === BROWN) hardWins++; // 困难执棕 vs 普通执白
+  }
+  ok(hardWins === 6, `困难 vs 普通（3 个种子 · 双向 6 局）：困难 ${hardWins} 胜 0 负`);
+  let medWins = 0;
+  for (let s = 1; s <= 5; s++) {
+    if (duel(2, 1, s) === WHITE) medWins++; // 普通执白 vs 简单执棕
+    if (duel(1, 2, s) === BROWN) medWins++; // 普通执棕 vs 简单执白
+  }
+  ok(medWins >= 8, `普通 vs 简单（5 个种子 · 双向 10 局）：普通 ${medWins} 胜 ${10 - medWins} 负`);
 }
 
 console.log(`\nAI 测试全部通过（${passed} 项）`);
