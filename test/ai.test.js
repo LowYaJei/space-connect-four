@@ -253,5 +253,37 @@ console.log('\n5) 难度档位：1 简单 / 2 普通 / 3 困难（当前最高�
   }
   ok(medWins >= 8, `普通 vs 简单（5 个种子 · 双向 10 局）：普通 ${medWins} 胜 ${10 - medWins} 负`);
 }
+{
+  // 对手有三连快赢线（3 子 + 1 个可落空位）→ 不管哪个难度都必须去堵（即使 rng→0 本会触发手滑）
+  const tb = new Uint8Array(CELLS);
+  place(tb, 2, 0, 0, WHITE); place(tb, 2, 1, 0, WHITE); place(tb, 2, 2, 0, WHITE);
+  for (const lv of [1, 2, 3]) {
+    const m = chooseAiMove(tb, { level: lv, rng: () => 0 });
+    ok(m && m.x === 2 && m.z === 0, `难度 ${lv}：对手三连快赢 → 手滑也不管，必须堵空位 (2,0)`);
+  }
+}
+{
+  // 两个三连（两个不同空位）→ 随机选一个空位堵上
+  const db = new Uint8Array(CELLS);
+  // 白方底层两条横线各 3 子 → 快赢空位 (3,0,0) 与 (3,0,1)，即柱子 (3,0) / (3,1)
+  place(db, 0, 0, 0, WHITE); place(db, 1, 0, 0, WHITE); place(db, 2, 0, 0, WHITE);
+  place(db, 0, 0, 1, WHITE); place(db, 1, 0, 1, WHITE); place(db, 2, 0, 1, WHITE);
+  let onlyBlocks = true;
+  const seen = new Set();
+  for (const lv of [1, 2, 3]) {
+    for (const rv of [0, 0.3, 0.7, 0.999]) {
+      const m = chooseAiMove(db, { level: lv, rng: () => rv });
+      if (!m) { onlyBlocks = false; continue; }
+      const k = m.x + ',' + m.z;
+      if (k !== '3,0' && k !== '3,1') onlyBlocks = false;
+      seen.add(k);
+    }
+  }
+  ok(onlyBlocks, '两个三连：任何难度都只会选那两个快赢空位之一（不会去别处）');
+  ok(seen.size === 2, `两个三连 → 随机选一个空位（试了不同 rng，两个空位都被选到：${[...seen].join(' / ')}）`);
+  const pick0 = chooseAiMove(db, { level: 1, rng: () => 0 });
+  const pick1 = chooseAiMove(db, { level: 1, rng: () => 0.999 });
+  ok(!(pick0.x === pick1.x && pick0.z === pick1.z), `随机性：rng 0 → ${pick0.x},${pick0.z}；rng 0.999 → ${pick1.x},${pick1.z}`);
+}
 
 console.log(`\nAI 测试全部通过（${passed} 项）`);
