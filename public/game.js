@@ -118,6 +118,7 @@ let rematchFx = null;           // 再来一局过场：{ code, start, items, to
 let rematchResultTimer = null;  // 结算框下滑后真正隐藏的计时器
 let rematchGate = false;        // 过场还没彻底结束（飞完 + 镜头归位）：期间到达的新 state 先挂起
 let rematchDeferred = null;     // 挂起的最新 state（等过场结束再应用，避免「机器抢着落子」）
+let winPerf = null;             // 结算取景各步耗时（排查「弹『你赢了』那一下卡」用；getDebug().winPerf）
 
 // ---------- Three.js 状态 ----------
 let renderer, scene, camera, controls, clock;
@@ -1211,7 +1212,8 @@ function countBlockedTargets(camPos, targets, occluders) {
  *  在 36 个水平方向里挑 —— 镜头必须在房间内、不被其它柱子/棋子遮挡、
  *  不顺着连线方向看（避免透视缩短），并且尽量用够大的取景距离。
  */
-function computeWinView(line) {
+/** 获胜取景：与方位无关的上下文（pts / 相机参数 / 遮挡物 / 外表面判断…） */
+function makeWinViewCtx(line) {
   const pts = line.map(([x, y, z]) => new THREE.Vector3(wx(x), restY(y), wz(z)));
   const center = new THREE.Vector3();
   for (const p of pts) center.add(p);
@@ -1243,81 +1245,134 @@ function computeWinView(line) {
   const cxg = xs.reduce((s, v) => s + v, 0) / xs.length;
   const czg = zs.reduce((s, v) => s + v, 0) / zs.length;
 
-  const ELEVS = [0.22, 0.38, 0.62];
-  let best = null;
-  const candidates = [];
-  const AZ = 36;
-  for (let i = 0; i < AZ; i++) {
-    const th = (i / AZ) * Math.PI * 2;
-    const hx = Math.cos(th);
-    const hz = Math.sin(th);
+  return {
+    line, pts, center, dir, up, fov, tanHalfView, baseDist, bound, maxY, occluders, plantSpots,
+    xs, zs, outer, hasOuter, cxg, czg,
+    ELEVS: [0.22, 0.38, 0.62],
+    candidates: [],
+    best: null,
+  };
+}
 
-    // 外表面上的线：只从外表面「外侧」看（比如 z=3 面上的线 → 镜头在 +z 一侧）
-    let faceDot = 1;
-    if (hasOuter) {
-      faceDot = -1;
-      for (const n of outer) faceDot = Math.max(faceDot, hx * n[0] + hz * n[1]);
-      if (faceDot < 0.15) continue;
+const WINVIEW_AZ = 36; // 36 个水平方位
+
+/** 评估第 i 个水平方位（36 个方位之一）的全部仰角候选（打分逻辑与原 computeWinView 完全一致） */
+function scoreWinViewAzimuth(ctx, i) {
+  const { pts, center, dir, baseDist, bound, maxY, occluders, plantSpots, outer, hasOuter, cxg, czg, ELEVS, candidates } = ctx;
+  const th = (i / WINVIEW_AZ) * Math.PI * 2;
+  const hx = Math.cos(th);
+  const hz = Math.sin(th);
+
+  // 外表面上的线：只从外表面「外侧」看（比如 z=3 面上的线 → 镜头在 +z 一侧）
+  let faceDot = 1;
+  if (hasOuter) {
+    faceDot = -1;
+    for (const n of outer) faceDot = Math.max(faceDot, hx * n[0] + hz * n[1]);
+    if (faceDot < 0.15) return;
+  }
+
+  for (const elev of ELEVS) {
+    const vd = new THREE.Vector3(hx, elev, hz).normalize();
+    const align = Math.abs(vd.dot(dir));
+    if (align > 0.86) continue; // 几乎顺着线条看 → 透视缩短，看不清
+    // 穿过几层柱子：线在中间层（如 z=1）时，从 z=0 那侧看只穿 1 层；从 +z 侧要穿 z=2、z=3 两层
+    const depth = Math.abs(hx) * (hx > 0 ? 3 - cxg : cxg) + Math.abs(hz) * (hz > 0 ? 3 - czg : czg);
+
+    // 距离受房间边界约束（镜头必须在房间中）
+    let d = baseDist;
+    if (Math.abs(vd.x) > 1e-5) d = Math.min(d, ((vd.x > 0 ? bound : -bound) - center.x) / vd.x);
+    if (Math.abs(vd.z) > 1e-5) d = Math.min(d, ((vd.z > 0 ? bound : -bound) - center.z) / vd.z);
+    if (vd.y > 1e-5) d = Math.min(d, (maxY - center.y) / vd.y);
+    if (d < 8.0) continue;
+
+    const pos = center.clone().addScaledVector(vd, d);
+
+    // 别让镜头撞进角落的盆栽
+    let inPlant = false;
+    for (const pl of plantSpots) {
+      const qx = pos.x - pl.x;
+      const qz = pos.z - pl.z;
+      if (qx * qx + qz * qz < 10.24) { inPlant = true; break; }
     }
+    if (inPlant) continue;
 
-    for (const elev of ELEVS) {
-      const vd = new THREE.Vector3(hx, elev, hz).normalize();
-      const align = Math.abs(vd.dot(dir));
-      if (align > 0.86) continue; // 几乎顺着线条看 → 透视缩短，看不清
-      // 穿过几层柱子：线在中间层（如 z=1）时，从 z=0 那侧看只穿 1 层；从 +z 侧要穿 z=2、z=3 两层
-      const depth = Math.abs(hx) * (hx > 0 ? 3 - cxg : cxg) + Math.abs(hz) * (hz > 0 ? 3 - czg : czg);
-
-      // 距离受房间边界约束（镜头必须在房间中）
-      let d = baseDist;
-      if (Math.abs(vd.x) > 1e-5) d = Math.min(d, ((vd.x > 0 ? bound : -bound) - center.x) / vd.x);
-      if (Math.abs(vd.z) > 1e-5) d = Math.min(d, ((vd.z > 0 ? bound : -bound) - center.z) / vd.z);
-      if (vd.y > 1e-5) d = Math.min(d, (maxY - center.y) / vd.y);
-      if (d < 8.0) continue;
-
-      const pos = center.clone().addScaledVector(vd, d);
-
-      // 别让镜头撞进角落的盆栽
-      let inPlant = false;
-      for (const pl of plantSpots) {
-        const qx = pos.x - pl.x;
-        const qz = pos.z - pl.z;
-        if (qx * qx + qz * qz < 10.24) { inPlant = true; break; }
-      }
-      if (inPlant) continue;
-
-      const blocked = countBlockedTargets(pos, pts, occluders);
-      // 评分：被挡 >> 外表面没正对 >> 透视缩短（align 越小越「正对这条线」） >> 距离 / 仰角偏好
-      const score =
-        blocked * 100 +
-        (hasOuter ? (1 - faceDot) * 70 : 0) +
-        depth * 25 +
-        align * 55 +
-        (baseDist - d) * 3 +
-        Math.abs(elev - 0.38) * 25;
-      candidates.push({
-        deg: Math.round((th * 180) / Math.PI), elev, faceDot: +faceDot.toFixed(2),
-        align: +align.toFixed(2), blocked, depth: +depth.toFixed(2), d: +d.toFixed(1), score: +score.toFixed(1),
-      });
-      if (!best || score < best.score) {
-        best = { pos, dist: d, score, deg: Math.round((th * 180) / Math.PI), elev };
-      }
+    const blocked = countBlockedTargets(pos, pts, occluders);
+    // 评分：被挡 >> 外表面没正对 >> 透视缩短（align 越小越「正对这条线」） >> 距离 / 仰角偏好
+    const score =
+      blocked * 100 +
+      (hasOuter ? (1 - faceDot) * 70 : 0) +
+      depth * 25 +
+      align * 55 +
+      (baseDist - d) * 3 +
+      Math.abs(elev - 0.38) * 25;
+    candidates.push({
+      deg: Math.round((th * 180) / Math.PI), elev, faceDot: +faceDot.toFixed(2),
+      align: +align.toFixed(2), blocked, depth: +depth.toFixed(2), d: +d.toFixed(1), score: +score.toFixed(1),
+    });
+    if (!ctx.best || score < ctx.best.score) {
+      ctx.best = { pos, dist: d, score, deg: Math.round((th * 180) / Math.PI), elev };
     }
   }
-  lastWinViewCandidates = candidates;
+}
+
+/** 收尾：记录候选、兜底、视线中心下移 → 返回 { pos, center, dist, deg, elev } */
+function finishWinViewCtx(ctx) {
+  lastWinViewCandidates = ctx.candidates;
+  let best = ctx.best;
 
   // 兜底（理论上不会走到）：朝房间中心方向给一个中距离视角
   if (!best) {
-    const horiz = new THREE.Vector3(-center.x, 0, -center.z);
+    const horiz = new THREE.Vector3(-ctx.center.x, 0, -ctx.center.z);
     if (horiz.lengthSq() < 1e-4) horiz.set(1, 0, 0);
     horiz.normalize();
-    const vd = horiz.clone().addScaledVector(up, 0.38).normalize();
-    const d = Math.min(baseDist, 10);
-    best = { pos: center.clone().addScaledVector(vd, d), dist: d };
+    const vd = horiz.clone().addScaledVector(ctx.up, 0.38).normalize();
+    const d = Math.min(ctx.baseDist, 10);
+    best = { pos: ctx.center.clone().addScaledVector(vd, d), dist: d };
   }
 
   // 视线中心略向下移 → 整条获胜线在画面里偏上，不被底部结算面板遮住
-  const aim = center.clone().addScaledVector(up, -best.dist * Math.tan(fov / 2) * 0.13);
+  const aim = ctx.center.clone().addScaledVector(ctx.up, -best.dist * Math.tan(ctx.fov / 2) * 0.13);
   return { pos: best.pos, center: aim, dist: best.dist, deg: best.deg, elev: best.elev };
+}
+
+function computeWinView(line) {
+  const ctx = makeWinViewCtx(line);
+  for (let i = 0; i < WINVIEW_AZ; i++) scoreWinViewAzimuth(ctx, i);
+  return finishWinViewCtx(ctx);
+}
+
+/* 提前算好获胜取景：最后一枚棋子下落（约 0.7s）的空闲时间里分小段算完，
+   这样「弹出你赢了 + 开始转镜头」那一帧不用再同步算 ~13ms 的遮挡检测（不掉帧）。 */
+let winViewPrep = null; // { key, ready }
+function winViewKeyOf(line) { return line.map((c) => c.join(',')).join('|'); }
+function prepareWinView(line) {
+  try {
+    const key = winViewKeyOf(line);
+    if (winViewPrep && winViewPrep.key === key) return;
+    const ctx = makeWinViewCtx(line);
+    const prep = { key, ready: null };
+    winViewPrep = prep;
+    let i = 0;
+    const wantIdle = typeof window.requestIdleCallback === 'function';
+    const step = (deadline) => {
+      if (winViewPrep !== prep) return;
+      const t0 = performance.now();
+      while (i < WINVIEW_AZ) {
+        scoreWinViewAzimuth(ctx, i++);
+        const elapsed = performance.now() - t0;
+        const idleLeft = deadline && typeof deadline.timeRemaining === 'function' ? deadline.timeRemaining() : 6 - elapsed;
+        if (elapsed > 3.5 || idleLeft < 1.5) break;
+      }
+      if (i < WINVIEW_AZ) {
+        if (wantIdle) window.requestIdleCallback(step, { timeout: 150 });
+        else setTimeout(() => step(), 0);
+      } else if (winViewPrep === prep) {
+        prep.ready = finishWinViewCtx(ctx);
+      }
+    };
+    if (wantIdle) window.requestIdleCallback(step, { timeout: 150 });
+    else setTimeout(() => step(), 0);
+  } catch { /* 预计算失败 → presentWin 里退回同步 computeWinView */ }
 }
 
 function tweenCamera(toPos, toTarget, duration = 1200) {
@@ -1825,6 +1880,8 @@ function onState(st) {
       scheduledWinKey = key;
       pendingEndState = st;
       pendingEndSeq = roundSeq;
+      // 最后一枚棋子还要下落 ~0.7s → 趁这会的空闲时间把获胜取景预计算好（弹结算那帧不卡）
+      if (st.winner >= 0 && st.winLine) prepareWinView(st.winLine);
     }
   }
 }
@@ -1842,12 +1899,22 @@ function lineTypeName(line) {
 }
 
 function presentWin(st) {
+  const tp0 = performance.now();
   startGlow(st.winLine, st.winner);
-  const view = computeWinView(st.winLine);
+  const tp1 = performance.now();
+  // 优先用「棋子下落期间」预计算好的取景（没有就现场算，结果一致）
+  let view = null;
+  const vKey = winViewKeyOf(st.winLine);
+  if (winViewPrep && winViewPrep.key === vKey && winViewPrep.ready) view = winViewPrep.ready;
+  if (!view) view = computeWinView(st.winLine);
+  winViewPrep = null;
+  const tp2 = performance.now();
   // 获胜取景可能比平时允许的最近距离更近一点：临时放宽 minDistance
   controls.minDistance = Math.min(MIN_ZOOM, view.dist - 0.05);
   tweenCamera(view.pos, view.center, 1500);
+  const tp2c = performance.now();
   playWinChime();
+  const tp2b = performance.now();
 
   const win = st.winner === myIndex;
   dom.resultTitle.textContent = win ? '你赢了！' : '你输了';
@@ -1858,6 +1925,17 @@ function presentWin(st) {
   dom.result.classList.remove('hidden');
   dom.hint.classList.add('hidden');
   dom.toolbar.classList.add('hidden');
+  const tp3 = performance.now();
+  winPerf = {
+    glow: +(tp1 - tp0).toFixed(1),
+    view: +(tp2 - tp1).toFixed(1),
+    cam: +(tp2b - tp2).toFixed(1),
+    tween: +(tp2c - tp2).toFixed(1),
+    chime: +(tp2b - tp2c).toFixed(1),
+    dom: +(tp3 - tp2b).toFixed(1),
+    rest: +(tp3 - tp2).toFixed(1),
+    total: +(tp3 - tp0).toFixed(1),
+  };
 }
 
 function presentDraw() {
@@ -1889,12 +1967,12 @@ function hideResult() {
    过场期间不能落子（canPlayNow 检查 rematchFx）；若过场中对手 / 电脑已经落子
    （新 state 到达），立刻收尾并把最新棋盘同步上来。
    ============================================================ */
-const REMATCH_FLIGHT_TOTAL = 680;  // 最后一批棋子的起飞时刻（飞行段 ≈ 0.68s）
+const REMATCH_FLIGHT_TOTAL = 1080; // 最后一批棋子的起飞时刻（飞行段 ≈ 1.08s）
 const REMATCH_RESULT_MS = 320;     // 结算框下滑动画时长
 const REMATCH_CAM_IN_MS = 320;     // 起飞前：镜头先「拉到最远 + 转向俯视全景」的时间
 const REMATCH_BACK_MS = 300;       // 飞完：镜头转回初始视角的时间
 const REMATCH_FADE_FROM = 0.72;    // 飞行进度超过这个值开始淡出
-// 整体 ≈ 1.3s：镜头 320 + 飞行 ~680 + 归位 300
+// 整体 ≈ 1.7s：镜头 320 + 飞行 ~1080 + 归位 300
 
 /** 再来一局过场用：最远的俯视全景机位（同时缩小 + 转向看得最清楚的角度）
  *  - 方位角跟初始机位一致，俯角抬到 42° → 整个棋盘 + 上空都看得清（棋子往天上飞）
@@ -1941,7 +2019,7 @@ function startRematchTransition(st) {
     ordered.push(...layer);
   }
   const n = ordered.length;
-  const span = Math.max(0, REMATCH_FLIGHT_TOTAL - 420); // 最后一批的起飞时间（留 ~0.42s 飞行）
+  const span = Math.max(0, REMATCH_FLIGHT_TOTAL - 700); // 最后一批的起飞时间（留 ~0.7s 飞行）
   const items = ordered.map((it, idx) => {
     const mesh = it.mesh;
     mesh.material.transparent = true;
@@ -1949,7 +2027,7 @@ function startRematchTransition(st) {
       i: it.i,
       mesh,
       delay: n > 1 ? (idx / (n - 1)) * span : 400, // 每枚的起飞时刻都不同 → 上层先、下层后
-      dur: 300 + Math.random() * 120,              // 每枚飞行时间也略有不同（0.3~0.42s）
+      dur: 520 + Math.random() * 180,              // 每枚飞行时间也略有不同（0.52~0.7s）
       fromX: mesh.position.x,
       fromY: mesh.position.y,
       fromZ: mesh.position.z,
@@ -2619,6 +2697,10 @@ function boot() {
   connect();
   requestAnimationFrame(animate);
 
+  // 预热 WebAudio：获胜提示音 playWinChime 要用 AudioContext —— 第一次创建要 ~9ms，
+  // 别等到「弹出你赢了 + 转镜头」那一帧才去建（会掉一帧）。这里趁空闲先建好（suspended，用户手势后自动 resume）。
+  setTimeout(() => { try { getAudio(); } catch { /* ignore */ } }, 900);
+
   // 微信 / QQ 内置浏览器：即便能跑也提示一句（显示异常时可在系统浏览器打开）
   if (IS_WECHAT || IS_QQ) {
     setTimeout(() => {
@@ -2680,6 +2762,7 @@ window.__scf = {
       emissiveHex: winGlow.meshes.map((m) => m.material.emissive.getHex()),
       intensity: winGlow.meshes.map((m) => +m.material.emissiveIntensity.toFixed(3)),
     } : null,
+    winPerf,
     aiLevel: state && state.solo ? state.aiLevel : 0,
     threatHint: state ? !!state.threatHint : false,
     threats: state && state.board ? findThreatLines(state.board).map((t) => ({
