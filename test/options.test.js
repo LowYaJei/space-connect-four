@@ -165,12 +165,55 @@ async function main() {
     }
     await load();
 
-    ok(await ev(page, "!!document.getElementById('ai-level') && document.getElementById('ai-level').value === '3'"), '首页有难度滑条，默认在最右 value=3');
-    ok(await ev(page, "document.getElementById('ai-level-name').textContent") === '困难', '默认档位名「困难」（当前最高档）');
+    // 自绘滑条：鼠标拖动（不是直接设 value）
+    const sliderInfo = () => ev(page, `(() => { const el=document.getElementById('ai-level'); const r=el.getBoundingClientRect(); return { left:r.left, top:Math.round(r.top + r.height/2), w:r.width, value:el.dataset.value, frac:el.style.getPropertyValue('--frac'), name:document.getElementById('ai-level-name').textContent, aria:el.getAttribute('aria-valuenow') }; })()`);
+    async function dragSlider(from, to, release = true) {
+      const r = await sliderInfo();
+      const X = (f) => Math.round(r.left + 12 + (r.w - 24) * f);
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: X(from), y: r.top });
+      await page.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: X(from), y: r.top, button: 'left', clickCount: 1 });
+      for (let i = 1; i <= 8; i++) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(X(from) + (X(to) - X(from)) * i / 8), y: r.top, button: 'left', buttons: 1 });
+        await sleep(16);
+      }
+      if (release) {
+        await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: X(to), y: r.top, button: 'left', clickCount: 1 });
+        await sleep(240);
+      }
+      return { r, X };
+    }
+    let si = await sliderInfo();
+    ok(await ev(page, "!!document.getElementById('ai-level') && document.getElementById('ai-level').getAttribute('role') === 'slider'"), '首页有自绘难度滑条（role=slider）');
+    ok(si.value === '3' && si.name === '困难' && si.aria === '3', '默认在最右：value=3 / 困难 / aria-valuenow=3');
     ok(await ev(page, "document.getElementById('opt-threat').checked === false"), '三连提示开关默认关');
 
-    await ev(page, `document.getElementById('input-name').value='选项测试'; (() => { const el=document.getElementById('ai-level'); el.value='1'; el.dispatchEvent(new Event('input',{bubbles:true})); const cb=document.getElementById('opt-threat'); cb.checked=true; cb.dispatchEvent(new Event('change',{bubbles:true})); })()`);
-    ok(await ev(page, "document.getElementById('ai-level-name').textContent") === '简单', '滑条拖到 1 → 档位名变「简单」');
+    // ① 拖到最左 → 简单
+    await dragSlider(0.5, 0);
+    si = await sliderInfo();
+    ok(si.value === '1' && si.name === '简单' && si.aria === '1', '鼠标拖动滑条到最左 → 「简单」(1)');
+    ok(await ev(page, "localStorage.getItem('scf-ai-level') === '1'"), '拖动后写入 localStorage');
+
+    // ② 磁吸：按住拖到 0.58（连续值 ≈2.16，离 2 只差 0.16）→ 没松手拇指已吸到中间档
+    let d = await dragSlider(0.5, 0.58, false);
+    await sleep(80);
+    si = await sliderInfo();
+    ok(si.value === '2' && si.name === '普通', '拖动中靠近「普通」→ 档位实时变成普通');
+    ok(Math.abs(Number(si.frac) - 0.5) < 0.001, `拖动中磁吸：拇指自动滑到 0.5（--frac=${si.frac}）`);
+    await page.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: d.X(0.58), y: d.r.top, button: 'left', clickCount: 1 });
+    await sleep(240);
+    si = await sliderInfo();
+    ok(si.value === '2' && si.name === '普通', '松手后停在「普通」(2)');
+
+    // ③ 拖到 0.8（连续值 2.6，磁吸范围外）→ 松手吸附到最近的 3
+    await dragSlider(0.5, 0.8);
+    si = await sliderInfo();
+    ok(si.value === '3' && si.name === '困难', '拖到 0.8 → 松手吸附到最近档位「困难」(3)');
+
+    // ④ 拖回最左（简单），再打开三连提示开关
+    await dragSlider(0.5, 0);
+    si = await sliderInfo();
+    ok(si.value === '1' && si.name === '简单', '再拖回最左 → 「简单」(1)');
+    await ev(page, `document.getElementById('input-name').value='选项测试'; (() => { const cb=document.getElementById('opt-threat'); cb.checked=true; cb.dispatchEvent(new Event('change',{bubbles:true})); })()`);
     ok(await ev(page, "localStorage.getItem('scf-ai-level') === '1' && localStorage.getItem('scf-threat-hint') === '1'"), '滑条 / 开关选择写入 localStorage');
 
     await ev(page, "document.getElementById('btn-solo').click()");
@@ -196,9 +239,10 @@ async function main() {
     await ev(page, "document.getElementById('btn-leave').click()");
     await waitFor(() => ev(page, "window.__scf.getScreen()==='home'"), 'back home', 6000);
     await sleep(300);
-    ok(await ev(page, "document.getElementById('ai-level').value === '1'"), '回首页后滑条仍记得 1');
+    ok(await ev(page, "document.getElementById('ai-level').dataset.value === '1'"), '回首页后滑条仍记得 1');
 
-    await ev(page, `(() => { const el=document.getElementById('ai-level'); el.value='3'; el.dispatchEvent(new Event('input',{bubbles:true})); document.getElementById('btn-create').click(); })()`);
+    await dragSlider(0.5, 1);
+    await ev(page, "document.getElementById('btn-create').click()");
     await waitFor(() => ev(page, "window.__scf.getScreen()==='wait'"), 'wait screen', 8000);
     await sleep(300);
     const roomCode = await ev(page, "document.getElementById('wait-code').textContent.trim()");
@@ -224,8 +268,36 @@ async function main() {
 
     // 刷新：记住滑条 3 / 开关 true
     await load();
-    ok(await ev(page, "document.getElementById('ai-level').value === '3' && document.getElementById('ai-level-name').textContent === '困难'"), '刷新后滑条恢复上次的 3 / 困难');
+    ok(await ev(page, "document.getElementById('ai-level').dataset.value === '3' && document.getElementById('ai-level-name').textContent === '困难'"), '刷新后滑条恢复上次的 3 / 困难');
     ok(await ev(page, "document.getElementById('opt-threat').checked === true"), '刷新后三连提示开关恢复上次的 开');
+
+    // 手机触摸拖动（390×844 竖屏 · 触摸模拟）
+    console.log('\nC) 手机触摸拖动难度滑条（390×844）');
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+    await page.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 });
+    await sleep(700);
+    const mr = await sliderInfo();
+    const mX = (f) => Math.round(mr.left + 12 + (mr.w - 24) * f);
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: mX(1), y: mr.top, id: 1 }] });
+    for (let i = 1; i <= 8; i++) {
+      await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: Math.round(mX(1) + (mX(0.58) - mX(1)) * i / 8), y: mr.top, id: 1 }] });
+      await sleep(20);
+    }
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(300);
+    si = await sliderInfo();
+    ok(si.value === '2' && si.name === '普通', `手机触摸拖动滑条（390×844）→ 拖到中间磁吸到「普通」（value=${si.value}, name=${si.name}）`);
+    ok(Math.abs(Number(si.frac) - 0.5) < 0.001, '手机触摸拖动后拇指停在 0.5');
+
+    await page.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: mX(0.5), y: mr.top, id: 1 }] });
+    for (let i = 1; i <= 8; i++) {
+      await page.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: Math.round(mX(0.5) + (mX(0) - mX(0.5)) * i / 8), y: mr.top, id: 1 }] });
+      await sleep(20);
+    }
+    await page.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await sleep(300);
+    si = await sliderInfo();
+    ok(si.value === '1' && si.name === '简单', '手机再拖到最左 → 「简单」(1)');
 
     console.log(`\n开局选项测试全部通过（${passed} 项）`);
   } finally {
