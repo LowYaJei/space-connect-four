@@ -177,18 +177,58 @@ async function main() {
     ok(await ev(page, "document.getElementById('result-title').textContent") === '你输了', '结算框显示「你输了」');
     await sleep(400);
 
-    // ================= 再来一局 #2：完整过场（约 2s）→ 视角归位 =================
-    console.log('\nD) 再来一局 #2：完整过场 —— 结算框下滑 → 棋子分层错峰飞上天 → 视角归位');
+    // ================= 再来一局 #2：完整过场 —— 先镜头（拉远+转全景）→ 棋子由慢到快飞上天 → 视角归位 =================
+    console.log('\nD) 再来一局 #2：完整过场 —— 结算框下滑 → 镜头边缩边转到最远俯视全景 → 棋子由慢到快飞上天 → 视角归位');
+    const elevOf = (c) => Math.round(Math.atan2(c.pos[1] - c.target[1], Math.hypot(c.pos[0] - c.target[0], c.pos[2] - c.target[2])) * 1800 / Math.PI) / 10;
     const t0 = Date.now();
     await ev(page, "document.getElementById('btn-rematch').click()");
     await waitFor(() => ev(page, 'window.__scf.getState() && window.__scf.getState().moveCount === 0 && window.__scf.getState().status === "playing"'), 'rematch2 state', 6000);
     await waitFor(() => ev(page, 'window.__scf.getDebug().rematchFx !== null'), 'rematch2 fx', 2000);
     d = await dbg();
     const fx0 = d.rematchFx;
-    console.log('   fx0:', JSON.stringify({ count: fx0.count, total: fx0.total, layers: fx0.layers, delays: fx0.delays }));
+    console.log('   fx0:', JSON.stringify({ count: fx0.count, pre: fx0.pre, total: fx0.total, layers: fx0.layers, delays: fx0.delays }));
     ok(fx0.count === 7, '7 枚旧棋子进入过场');
     ok(d.resultLeaving === true, '结算框 .leaving（向下滑出动画）');
     ok(await ev(page, 'window.__scf.getState().turn === 0'), '换先后手：新一局轮到房主（白）先手（turn=0）');
+    ok(fx0.phase === 'view', `过场先进入「镜头」阶段（phase=${fx0.phase}，pre=${fx0.pre}ms）`);
+    ok(d.cameraTween === true, '镜头正在缓动（推远 + 转视角同时进行）');
+    const camStart = await ev(page, 'window.__scf.getCamera()');
+    const cs0 = d.cameraDist, ce0 = elevOf(camStart);
+    await sleep(260);
+    d = await dbg();
+    const camMid2 = await ev(page, 'window.__scf.getCamera()');
+    const cs1 = d.cameraDist, ce1 = elevOf(camMid2);
+    console.log(`   镜头阶段采样：dist ${cs0} → ${cs1}，elev ${ce0}° → ${ce1}°`);
+    ok(cs1 > cs0 + 1, `同时「缩」：镜头距离在增大（${cs0} → ${cs1}）`);
+    ok(ce1 > ce0 + 2, `同时「转」：俯角在增大（${ce0}° → ${ce1}°）`);
+    ok(d.rematchFx && d.rematchFx.phase === 'view', '此刻还在镜头阶段');
+    ok(d.rematchFx.ys.every((y, i) => Math.abs(y - fx0.ys[i]) < 0.01), '镜头到位前棋子还没起飞（y 未变）');
+
+    await waitFor(() => ev(page, 'window.__scf.getDebug().rematchFx && window.__scf.getDebug().rematchFx.phase === "flight"'), 'flight phase', 3000);
+    // 「由慢到快」：刚起飞就采第一枚（delay=0）的 y 序列，看逐段增量是否越来越大
+    const acc = [];
+    for (let i = 0; i < 5; i++) {
+      const x = await dbg();
+      if (!x.rematchFx) break;
+      acc.push({ ft: x.rematchFx.ms - x.rematchFx.pre, y: x.rematchFx.ys[0] });
+      await sleep(90);
+    }
+    console.log('   加速采样（ft, y）:', JSON.stringify(acc));
+    const incs = [];
+    for (let i = 1; i < acc.length; i++) incs.push(+(acc[i].y - acc[i - 1].y).toFixed(2));
+    console.log('   逐段增量:', JSON.stringify(incs));
+    ok(incs.length >= 3 && incs[incs.length - 1] > incs[0] * 2 && incs[incs.length - 1] > 0.3, `由慢到快：速度越来越快（增量 ${incs.join(' → ')}）`);
+
+    d = await dbg();
+    const camFlight = await ev(page, 'window.__scf.getCamera()');
+    const flightDist = d.cameraDist, flightElev = elevOf(camFlight);
+    console.log(`   镜头到位：dist=${flightDist}，elev=${flightElev}°`);
+    ok(flightDist >= 23 && flightDist <= 26.5, `镜头已推到最远（dist=${flightDist}，初始 18.62）`);
+    ok(flightElev >= 38 && flightElev <= 46, `转到了俯视全景（elev=${flightElev}°，初始 ${ce0}°）`);
+    ok(d.cameraTween === false, '镜头到位后停住不动（飞行中不再转镜头）');
+    ok(d.rematchFx && d.rematchFx.phase === 'flight', '采样时仍在飞行阶段');
+    await shot('rematch-overview');
+
     // 层序：上层 → 下层（non-increasing）
     let layerOk = true;
     for (let i = 0; i < fx0.layers.length - 1; i++) if (fx0.layers[i] < fx0.layers[i + 1]) layerOk = false;
@@ -197,18 +237,18 @@ async function main() {
     let delayOk = true;
     for (let i = 0; i < fx0.delays.length - 1; i++) if (!(fx0.delays[i] < fx0.delays[i + 1])) delayOk = false;
     ok(delayOk, `每枚棋子错峰起飞、时刻都不同（delays=${fx0.delays.join(',')}）`);
-    ok(fx0.total >= 1700 && fx0.total <= 2500, `整段飞行 ≈ 2s（total=${fx0.total}ms）`);
+    ok(fx0.total >= 1700 && fx0.total <= 2500, `飞行段 ≈ 2s（total=${fx0.total}ms，另有镜头 ${fx0.pre}ms）`);
     // 顶层的棋子比底层先起飞
     const firstTop = fx0.delays.find((_, i) => fx0.layers[i] === 3);
     const lastBottom = [...fx0.delays].reverse().find((_, i, a) => fx0.layers[fx0.layers.length - 1 - i] === 0);
     ok(firstTop <= fx0.delays[0] && fx0.delays[fx0.layers.length - 1] >= lastBottom && firstTop < fx0.delays[fx0.layers.length - 1], '最上层最先起飞、最下层最后起飞');
 
-    // 结果框滑出后隐藏 + 飞行中画面
-    await sleep(330);
-    ok(await ev(page, 'window.__scf.getDebug().resultHidden === true'), '约 0.32s 后结算框完全隐藏');
+    // 结果框已隐藏 + 飞行中画面
+    ok(await ev(page, 'window.__scf.getDebug().resultHidden === true'), '约 0.32s 后结算框完全隐藏（镜头阶段内）');
     d = await dbg();
     ok(d.rematchFx !== null && d.pieceCount === 7 && d.falling === 0, '飞行中：7 枚棋子还在场景里（还没清盘、没落子）');
-    ok(d.rematchFx.ms >= 150 && d.rematchFx.ms <= 1200, `已飞 ${d.rematchFx.ms}ms（采样在过场中段）`);
+    const ftNow = d.rematchFx.ms - d.rematchFx.pre;
+    ok(ftNow >= 150 && ftNow <= 1400, `已飞 ${ftNow}ms（采样在飞行中段）`);
     const moved = d.rematchFx.ys.map((y, i) => +(y - fx0.ys[i]).toFixed(2));
     console.log('   mid ys delta:', JSON.stringify(moved), 'opacities:', JSON.stringify(d.rematchFx.opacities));
     ok(moved.some((v) => v > 0.25), '已经有棋子往天上飞（y 明显增大）');
@@ -217,8 +257,8 @@ async function main() {
 
     await waitFor(() => ev(page, 'window.__scf.getDebug().rematchFx === null'), 'flight done', 6000);
     const elapsed = Date.now() - t0;
-    console.log('   从点「再来一局」到飞完：', elapsed + 'ms');
-    ok(elapsed >= 1500 && elapsed <= 3300, `整个过程 ≈ 2s（实测 ${elapsed}ms）`);
+    console.log('   从点「再来一局」到飞完：', elapsed + 'ms', '（镜头', fx0.pre + 'ms + 飞行', fx0.total + 'ms）');
+    ok(elapsed >= 2500 && elapsed <= 4500, `镜头 ${fx0.pre}ms + 飞行 ≈2s（实测到飞完 ${elapsed}ms）`);
     d = await dbg();
     ok(d.pieceCount === 0, '飞完：棋盘清空（pieceCount=0）');
     ok(d.rematchFx === null, '过场结束（rematchFx=null）');
