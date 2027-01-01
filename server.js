@@ -364,6 +364,7 @@ function handleCreate(ws, msg) {
   leaveRoom(ws);
   const room = newRoom();
   room.threatHint = !!msg.threatHint; // 房主在首页的「三连提示」开关（等待时还能再改）
+  room.starter = normalizeStarter(msg.starter); // 先手：0 房主先手（默认）/ 1 客人先手（等待时还能再改）
   addPlayer(room, ws, msg.name);
   broadcast(room);
   console.log(`[room ${room.code}] created by ${sanitizeName(msg.name)}`);
@@ -381,11 +382,10 @@ function handleJoin(ws, msg) {
 
   addPlayer(room, ws, msg.name);
 
-  // 第二位玩家加入 → 开始对局（白方先手）
-  room.starter = 0;
+  // 第二位玩家加入 → 开始对局（先手 = 房主开局前选的 starter：0 房主 / 1 客人）
   resetRound(room);
   broadcast(room);
-  console.log(`[room ${code}] game started (${room.players.map((p) => p.name).join(' vs ')})`);
+  console.log(`[room ${code}] game started (${room.players.map((p) => p.name).join(' vs ')}) — starter: ${room.players[room.starter].name}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -397,19 +397,25 @@ function handleSolo(ws, msg) {
   room.solo = true;
   room.aiLevel = normalizeAiLevel(msg.difficulty);
   room.threatHint = !!msg.threatHint;
+  room.starter = normalizeStarter(msg.starter); // 0 玩家先手（默认）/ 1 电脑先手
   addPlayer(room, ws, msg.name); // index 0 = 玩家（白方先手）
   const aiWs = { readyState: 1, send() {} };
   addPlayer(room, aiWs, '电脑'); // index 1 = 电脑（棕方）
-  room.starter = 0;
   resetRound(room);
   broadcast(room);
-  console.log(`[room ${room.code}] solo game created by ${sanitizeName(msg.name)} (难度: ${(AI_LEVELS[room.aiLevel] || {}).name || room.aiLevel}, 三连提示: ${room.threatHint ? 'on' : 'off'})`);
+  console.log(`[room ${room.code}] solo game created by ${sanitizeName(msg.name)} (难度: ${(AI_LEVELS[room.aiLevel] || {}).name || room.aiLevel}, 三连提示: ${room.threatHint ? 'on' : 'off'}, 先手: ${room.starter === 1 ? '电脑' : '玩家'})`);
+  scheduleAiMove(room); // 电脑先手（starter=1）→ 开局立刻安排电脑落子
 }
 
 /** 难度归一化：1 简单 / 2 普通 / 3 困难（默认 3 = 原来的最高强度） */
 function normalizeAiLevel(v) {
   const n = Number(v);
   return AI_LEVELS[n] ? n : 3;
+}
+
+/** 先手归一化：0 = 房主/玩家（index 0）先手（默认），1 = 客人/电脑（index 1）先手 */
+function normalizeStarter(v) {
+  return Number(v) === 1 ? 1 : 0;
 }
 
 /** 轮到电脑（turn=1）时，延迟一下再算一步（用 ai.js 的搜索，有水平） */
@@ -492,7 +498,7 @@ function handleRematch(ws) {
   if (room.solo) scheduleAiMove(room);
 }
 
-/** 房主在等待界面切换开局选项（目前只有三连提示）；开局后锁定 */
+/** 房主在等待界面切换开局选项（三连提示 / 谁先手）；开局后锁定 */
 function handleOption(ws, msg) {
   const room = rooms.get(ws.roomCode || '');
   const player = room && room.players.find((p) => p.ws === ws);
@@ -503,6 +509,12 @@ function handleOption(ws, msg) {
     room.threatHint = !!msg.value;
     broadcast(room);
     console.log(`[room ${room.code}] option threatHint=${room.threatHint ? 'on' : 'off'}`);
+    return;
+  }
+  if (msg.key === 'starter') {
+    room.starter = normalizeStarter(msg.value);
+    broadcast(room);
+    console.log(`[room ${room.code}] option starter=${room.starter === 0 ? '房主' : '客人'}（${room.players[room.starter] ? room.players[room.starter].name : '?'} 先手）`);
     return;
   }
   fail(ws, '未知选项。');
