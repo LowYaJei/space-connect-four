@@ -12,7 +12,7 @@
   <meta name="full-screen" content="yes">
   <meta name="theme-color" content="#060a14">
   <title>空间四子棋 · Space Connect Four</title>
-  <link rel="stylesheet" href="./style.css?v=20270101c">
+  <link rel="stylesheet" href="./style.css?v=20270101d">
 </head>
 <body>
   <div id="scene" aria-hidden="true"></div>
@@ -55,7 +55,7 @@
       </label>
 
       <button id="btn-create" class="btn btn-primary btn-block">创建房间</button>
-      <button id="btn-solo" class="btn btn-secondary btn-block btn-solo" title="和电脑下棋，电脑棋力还不错">🤖 人机对战（挑战电脑）</button>
+      <button id="btn-solo" class="btn btn-secondary btn-block btn-solo" title="和电脑下棋，电脑棋力还不错">🤖 人机对战</button>
       <div class="solo-diff">
         <span class="solo-diff-label" id="ai-level-label">电脑难度</span>
         <div id="ai-level" class="solo-range" role="slider" tabindex="0" aria-labelledby="ai-level-label"
@@ -65,6 +65,13 @@
           <div class="solo-range-thumb" aria-hidden="true"></div>
         </div>
         <b id="ai-level-name" class="solo-diff-name">困难</b>
+      </div>
+      <div class="solo-starter">
+        <span class="solo-diff-label" id="solo-starter-label">谁先手</span>
+        <div class="seg" id="solo-starter" role="group" aria-labelledby="solo-starter-label">
+          <button type="button" class="seg-btn" data-starter="0" aria-pressed="true">我先手</button>
+          <button type="button" class="seg-btn" data-starter="1" aria-pressed="false">电脑先手</button>
+        </div>
       </div>
 
       <div class="divider"><span>或加入朋友的房间</span></div>
@@ -82,12 +89,15 @@
         <input id="opt-threat" type="checkbox" class="switch" role="switch" aria-label="三连提示">
       </label>
 
-      <ul class="rules-mini">
-        <li><b>16</b> 根柱子 · 每柱 <b>4</b> 层 · 共 <b>64</b> 个落点</li>
-        <li>棋子受重力下落，只能叠在柱子里已有的棋子之上</li>
-        <li>横线、竖线、面对角线、体对角线 —— 四子连线即胜</li>
-        <li>全盘共 <b>76</b> 条获胜直线，包括 4 条立方体体对角线</li>
-      </ul>
+      <details class="rules-mini">
+        <summary>规则说明</summary>
+        <ul>
+          <li><b>16</b> 根柱子 · 每柱 <b>4</b> 层 · 共 <b>64</b> 个落点</li>
+          <li>棋子受重力下落，只能叠在柱子里已有的棋子之上</li>
+          <li>横线、竖线、面对角线、体对角线 —— 四子连线即胜</li>
+          <li>全盘共 <b>76</b> 条获胜直线，包括 4 条立方体体对角线</li>
+        </ul>
+      </details>
     </div>
   </div>
 
@@ -99,7 +109,17 @@
       <p class="wait-desc">把这个房间号发给你的朋友，他输入后即可开始对战</p>
       <div id="wait-code" class="room-code-big">—</div>
       <button id="btn-copy-code" class="btn btn-secondary">复制房间号</button>
-      <p class="wait-me" id="wait-me">你执白 · 白方先手</p>
+      <p class="wait-me" id="wait-me">你执白 · 你先手</p>
+      <div class="opt-row opt-row-wait opt-row-starter">
+        <span class="opt-text">
+          <b>谁先手</b>
+          <small>开局前由房主决定</small>
+        </span>
+        <div class="seg" id="wait-starter" role="group" aria-label="谁先手">
+          <button type="button" class="seg-btn" data-starter="0" aria-pressed="true">房主先手</button>
+          <button type="button" class="seg-btn" data-starter="1" aria-pressed="false">客人先手</button>
+        </div>
+      </div>
       <label class="opt-row opt-row-wait" for="wait-threat">
         <span class="opt-text">
           <b>三连提示</b>
@@ -199,6 +219,6 @@
 
   <!-- 已用 scripts/build-client.js 把 game.js + three + OrbitControls 打成普通 IIFE 脚本：
        不依赖 importmap / ES Module，QQ、微信等内置浏览器也能直接打开玩。 -->
-  <script defer src="./bundle.js?v=20270101c"></script>
+  <script defer src="./bundle.js?v=20270101d"></script>
 </body>
 </html>
