@@ -17,7 +17,9 @@
     "test:solo": "node test/solo.test.js",
     "test:result-mobile": "node test/result-mobile.test.js",
     "test:rotate": "node test/rotate.test.js",
-    "test:glow": "node test/glow.test.js"
+    "test:glow": "node test/glow.test.js",
+    "test:options": "node test/options.test.js",
+    "test:threat": "node test/threat.test.js"
   },
   "engines": {
     "node": ">=18"
