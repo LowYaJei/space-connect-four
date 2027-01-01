@@ -127,6 +127,10 @@ async function main() {
     await waitFor(() => ev(page, 'window.__scf.getState().status === "over" && window.__scf.getState().winner === 0'), 'over1', 8000);
     await waitFor(() => ev(page, 'window.__scf.getDebug().resultHidden === false'), 'result shown', 8000);
     ok(await ev(page, "document.getElementById('result-title').textContent") === '你赢了！', '结算框显示「你赢了！」');
+    const wp = await ev(page, 'window.__scf.getDebug().winPerf');
+    console.log('   winPerf（结算取景耗时 ms）:', JSON.stringify(wp));
+    ok(!!wp && wp.view <= 5, `获胜取景已在下落期间预计算 → 弹结算那帧 view 耗时 ${wp ? wp.view : '?'}ms（≤5ms）`);
+    ok(!!wp && wp.total <= 15, `弹「你赢了」那一帧 JS 总耗时 ${wp ? wp.total : '?'}ms（≤15ms，不掉帧）`);
     await sleep(400);
     let cam = await ev(page, 'window.__scf.getCamera()');
     const def0 = await ev(page, 'window.__scf.getDefaultCamera()');
@@ -186,8 +190,8 @@ async function main() {
     ok(await ev(page, "document.getElementById('result-title').textContent") === '你输了', '结算框显示「你输了」');
     await sleep(400);
 
-﻿    // ================= 再来一局 #2：完整过场（整体 ≈1.3s）—— 先镜头（拉远+转全景）→ 棋子由慢到快飞上天 → 视角归位 =================
-    console.log('\nD) 再来一局 #2：完整过场（≈1.3s）—— 结算框下滑 → 镜头边缩边转到最远俯视全景 → 棋子由慢到快飞上天 → 视角归位');
+    // ================= 再来一局 #2：完整过场（整体 ≈1.7s）—— 先镜头（拉远+转全景）→ 棋子由慢到快飞上天 → 视角归位 =================
+    console.log('\nD) 再来一局 #2：完整过场（≈1.7s）—— 结算框下滑 → 镜头边缩边转到最远俯视全景 → 棋子由慢到快飞上天 → 视角归位');
     const elevOf = (c) => Math.round(Math.atan2(c.pos[1] - c.target[1], Math.hypot(c.pos[0] - c.target[0], c.pos[2] - c.target[2])) * 1800 / Math.PI) / 10;
     const t0 = Date.now();
     await ev(page, "document.getElementById('btn-rematch').click()");
@@ -221,7 +225,7 @@ async function main() {
     let delayOk = true;
     for (let i = 0; i < fx0.delays.length - 1; i++) if (!(fx0.delays[i] < fx0.delays[i + 1])) delayOk = false;
     ok(delayOk, `每枚棋子错峰起飞、时刻都不同（delays=${fx0.delays.join(',')}）`);
-    ok(fx0.total >= 550 && fx0.total <= 850, `飞行段 ≈ 0.68s（total=${fx0.total}ms）`);
+    ok(fx0.total >= 950 && fx0.total <= 1250, `飞行段 ≈ 1.08s（total=${fx0.total}ms）`);
     ok(fx0.pre >= 250 && fx0.pre <= 420, `镜头阶段 ≈ 0.32s（pre=${fx0.pre}ms）`);
     const firstTop = fx0.delays.find((_, i) => fx0.layers[i] === 3);
     const lastBottom = [...fx0.delays].reverse().find((_, i, a) => fx0.layers[fx0.layers.length - 1 - i] === 0);
@@ -263,7 +267,7 @@ async function main() {
     await waitFor(() => ev(page, 'window.__scf.getDebug().rematchFx === null'), 'flight done', 4000);
     const elapsed = Date.now() - t0;
     console.log('   从点「再来一局」到飞完：', elapsed + 'ms', '（镜头', fx0.pre + 'ms + 飞行', fx0.total + 'ms）');
-    ok(elapsed >= 800 && elapsed <= 1700, `镜头 ${fx0.pre}ms + 飞行 ≈0.68s（实测到飞完 ${elapsed}ms）`);
+    ok(elapsed >= 1100 && elapsed <= 2400, `镜头 ${fx0.pre}ms + 飞行 ≈1.08s（实测到飞完 ${elapsed}ms）`);
     d = await dbg();
     ok(d.pieceCount === 0, '飞完：棋盘清空（pieceCount=0）');
     ok(d.rematchFx === null, '过场结束（rematchFx=null）');
@@ -272,7 +276,7 @@ async function main() {
     ok(camDef.err < 0.08, `视角回到初始视角（误差 ${camDef.err.toFixed(4)}）`);
     const totalElapsed = Date.now() - t0;
     console.log('   整体（点「再来一局」→ 飞完 + 镜头归位）：', totalElapsed + 'ms');
-    ok(totalElapsed >= 1000 && totalElapsed <= 1900, `整体 ≈ 1.3s（实测 ${totalElapsed}ms）`);
+    ok(totalElapsed >= 1500 && totalElapsed <= 2700, `整体 ≈ 1.7s（实测 ${totalElapsed}ms）`);
     ok(await ev(page, 'window.__scf.getDebug().rematchGate === false'), '过场彻底结束（rematchGate=false）');
     ok(await ev(page, 'window.__scf.getState().moveCount === 0 && window.__scf.getState().turn === 0'), '新一局就绪：空棋盘、轮到房主');
     ok(await ev(page, "document.getElementById('btn-rematch').textContent === '再来一局'"), '按钮文字复位');
