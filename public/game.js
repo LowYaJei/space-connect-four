@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
+import { LINES as WIN_LINES } from '../game-logic.js';
 
 /* ============================================================
    空间四子棋 · 客户端
@@ -81,10 +82,12 @@ const restY = (level) => PIECE_BASE_Y + level * PIECE_SPACING;
 const $ = (id) => document.getElementById(id);
 const dom = {
   scene: $('scene'),
-  hud: $('hud'), hudCode: $('hud-code'), hudTurn: $('hud-turn'), turnDot: $('turn-dot'), turnText: $('turn-text'),
+  hud: $('hud'), hudCode: $('hud-code'), hudCodeLabel: $('hud-code-label'), hudTurn: $('hud-turn'), turnDot: $('turn-dot'), turnText: $('turn-text'),
   meDot: $('me-dot'), meText: $('me-text'),
   home: $('screen-home'), wait: $('screen-wait'), connLost: $('conn-lost'),
   inputName: $('input-name'), inputCode: $('input-code'),
+  aiLevel: $('ai-level'), aiLevelName: $('ai-level-name'),
+  optThreat: $('opt-threat'), waitThreat: $('wait-threat'),
   btnCreate: $('btn-create'), btnJoin: $('btn-join'), btnSolo: $('btn-solo'),
   waitCode: $('wait-code'), btnCopyCode: $('btn-copy-code'), waitMe: $('wait-me'), btnCancelWait: $('btn-cancel-wait'),
   result: $('result'), resultTitle: $('result-title'), resultSub: $('result-sub'),
@@ -106,6 +109,9 @@ let pendingEndState = null;   // 等最后一枚棋子落地后再演示结算
 let pendingEndSeq = -1;
 let scheduledWinKey = '';
 let toastTimer = null;
+const AI_LEVEL_NAMES = ['', '简单', '普通', '困难'];
+let aiLevelPref = 3;        // 人机对战难度偏好（1 简单 / 2 普通 / 3 困难），存 localStorage
+let threatHintPref = false; // 三连提示开关偏好（房主开局前决定），存 localStorage
 
 // ---------- Three.js 状态 ----------
 let renderer, scene, camera, controls, clock;
@@ -1044,6 +1050,136 @@ function updateGlow(now) {
   if (winGlow.line) winGlow.line.material.opacity = 0.45 + pulse * 0.5;
 }
 
+/* ============================================================
+   三连提示（可选）：某方有「3 子 + 1 个可落空位」的快赢线路时，
+   让那条线 / 那 3 枚棋子 / 空位 闪一会儿，提醒双方这里有快赢的线路。
+   只在房间选项 threatHint=true（房主开局前决定）时生效。
+   ============================================================ */
+let threatFx = [];
+let threatSegGeo = null; // 共享的细圆柱段几何体（提示线用，按段缩放/旋转）
+const THREAT_FLASH_MS = 2600; // 每条线每次闪多久
+const THREAT_HZ = 2.2;        // 闪烁频率
+
+function threatKeyOf(th) {
+  return th.player + ':' + th.cells.map(([x, y, z]) => idx(x, y, z)).sort((a, b) => a - b).join(',');
+}
+
+/** 从棋盘找「快赢线路」：3 个同色子 + 1 个空位，且空位现在就能落（该柱最下面的空位） */
+function findThreatLines(board) {
+  const out = [];
+  const low = (x, z) => {
+    for (let y = 0; y < SIZE; y++) if (board[idx(x, y, z)] === 0) return y;
+    return -1;
+  };
+  for (const line of WIN_LINES) {
+    let w = 0, b = 0, empty = null, multi = false;
+    for (const [x, y, z] of line) {
+      const v = board[idx(x, y, z)];
+      if (v === 1) w++;
+      else if (v === 2) b++;
+      else if (empty) { multi = true; break; }
+      else empty = [x, y, z];
+    }
+    if (multi || !empty) continue;
+    if (w !== 3 && b !== 3) continue;
+    const [ex, ey, ez] = empty;
+    if (low(ex, ez) !== ey) continue; // 空位现在落不到 → 还不是「一步就能赢」的线路
+    const th = { player: w === 3 ? 1 : 2, cells: line, empty };
+    th.key = threatKeyOf(th);
+    out.push(th);
+  }
+  return out;
+}
+
+function spawnThreatFlash(th, now) {
+  const white = th.player === 1;
+  const lineColor = white ? 0xffb937 : 0xff9a3c;
+  const stoneColor = white ? COL_GLOW : COL_GLOW_BROWN;
+  const pts = th.cells.map(([x, y, z]) => new THREE.Vector3(wx(x), restY(y), wz(z)));
+  // 用细圆柱段拼成一条看得清的发光条（1px 的 Line 太细；竖线还穿过球心）
+  // depthTest:false → 画在棋子上面（否则竖线会被 3 枚棋子挡住看不见）
+  const mat = new THREE.MeshBasicMaterial({ color: lineColor, transparent: true, opacity: 0, depthWrite: false, depthTest: false });
+  if (!threatSegGeo) threatSegGeo = new THREE.CylinderGeometry(1, 1, 1, 8, 1, true);
+  const segs = [];
+  const up = new THREE.Vector3(0, 1, 0);
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i], b = pts[i + 1];
+    const dir = new THREE.Vector3().subVectors(b, a);
+    const len = dir.length();
+    dir.normalize();
+    const seg = new THREE.Mesh(threatSegGeo, mat);
+    seg.position.copy(a).add(b).multiplyScalar(0.5);
+    seg.quaternion.setFromUnitVectors(up, dir);
+    seg.scale.set(0.045, len, 0.045);
+    seg.renderOrder = 20;
+    scene.add(seg);
+    segs.push(seg);
+  }
+
+  // 空位处放一个半透明光球：一眼看出「这里落子就能赢」
+  const markMat = new THREE.MeshBasicMaterial({ color: lineColor, transparent: true, opacity: 0, depthWrite: false });
+  const mark = new THREE.Mesh(pieceGeo, markMat);
+  mark.position.set(wx(th.empty[0]), restY(th.empty[1]), wz(th.empty[2]));
+  mark.renderOrder = 6;
+  scene.add(mark);
+
+  // 那 3 枚棋子本身也按它们自己的颜色闪（竖线时线段被球挡住，靠这个也看得见）
+  const stones = [];
+  for (const [x, y, z] of th.cells) {
+    const m = pieceMeshes.get(idx(x, y, z));
+    if (m) { m.material.emissive.setHex(stoneColor); stones.push(m); }
+  }
+  threatFx.push({ key: th.key, player: th.player, segs, mat, mark, markMat, stones, start: now });
+}
+
+function disposeThreatFx(fx) {
+  for (const seg of fx.segs) scene.remove(seg);
+  fx.mat.dispose();
+  scene.remove(fx.mark);
+  fx.markMat.dispose();
+  for (const m of fx.stones) {
+    if (!threatFx.some((f) => f !== fx && f.stones.includes(m))) {
+      m.material.emissiveIntensity = 0;
+      m.material.emissive.setHex(0x000000);
+    }
+  }
+}
+
+function clearThreatFx() {
+  for (const fx of threatFx) disposeThreatFx(fx);
+  threatFx = [];
+}
+
+function updateThreatFx(now) {
+  if (!threatFx.length) return;
+  for (let i = threatFx.length - 1; i >= 0; i--) {
+    const fx = threatFx[i];
+    const ms = now - fx.start;
+    if (ms >= THREAT_FLASH_MS) { disposeThreatFx(fx); threatFx.splice(i, 1); continue; }
+    const fade = Math.min(1, (THREAT_FLASH_MS - ms) / 350); // 结尾 0.35s 淡出
+    const blink = 0.5 + 0.5 * Math.sin((ms / 1000) * Math.PI * 2 * THREAT_HZ);
+    fx.mat.opacity = (0.15 + blink * 0.75) * fade;
+    fx.markMat.opacity = (0.08 + blink * 0.34) * fade;
+    fx.mark.scale.setScalar(1 + 0.09 * blink);
+    for (const m of fx.stones) m.material.emissiveIntensity = (0.12 + blink * 0.8) * fade;
+  }
+}
+
+/** 状态更新后调用：只让「当前仍存在」的快赢线路闪烁；被挡住 / 开关没开就清掉 */
+function syncThreatHints(st) {
+  if (!st || !st.threatHint || st.status !== 'playing') { clearThreatFx(); return; }
+  const threats = findThreatLines(st.board);
+  const keys = new Set(threats.map((t) => t.key));
+  for (let i = threatFx.length - 1; i >= 0; i--) {
+    if (!keys.has(threatFx[i].key)) { disposeThreatFx(threatFx[i]); threatFx.splice(i, 1); }
+  }
+  const now = performance.now();
+  for (const th of threats) {
+    if (threatFx.some((f) => f.key === th.key)) continue;
+    spawnThreatFlash(th, now);
+  }
+}
+
 function collectOccluders() {
   const arr = [];
   scene.traverse((o) => {
@@ -1604,6 +1740,8 @@ function onState(st) {
     setScreen('wait');
     dom.waitCode.textContent = st.code;
     dom.hudCode.textContent = st.code;
+    dom.hudCodeLabel.textContent = '房间';
+    dom.waitThreat.checked = !!st.threatHint;
     const host = st.players[0];
     dom.waitMe.textContent = `你执白 · 白方先手${host ? ' · ' + host.name : ''}`;
     return;
@@ -1619,6 +1757,7 @@ function onState(st) {
     pendingEndState = null;
     pendingEndSeq = -1;
     clearWinFx();
+    clearThreatFx();
     hideResult();
     resetCameraToDefault(true);
   }
@@ -1627,6 +1766,7 @@ function onState(st) {
   setHover(null);
   setScreen('game');
   refreshHud();
+  syncThreatHints(st);
 
   // 手机竖屏进对局：如果自动横屏被浏览器拒绝，提示一次怎么手动横屏
   if (!landscapeHintShown && IS_MOBILE && window.innerHeight > window.innerWidth) {
@@ -1721,7 +1861,13 @@ function setScreen(name) {
 
 function refreshHud() {
   if (!state) return;
-  dom.hudCode.textContent = state.code || '—';
+  if (state.solo) {
+    dom.hudCodeLabel.textContent = '难度';
+    dom.hudCode.textContent = AI_LEVEL_NAMES[state.aiLevel] || '困难';
+  } else {
+    dom.hudCodeLabel.textContent = '房间';
+    dom.hudCode.textContent = state.code || '—';
+  }
 
   dom.meDot.className = 'dot ' + (myIndex === 0 ? 'white' : 'brown');
   dom.meText.textContent = myIndex === 0 ? '你执白' : '你执棕';
@@ -1778,6 +1924,7 @@ function goHome() {
   cameraTween = null;
 
   clearWinFx();
+  clearThreatFx();
   reconcileBoard(new Array(CELLS).fill(0));
   hideResult();
   setHover(null);
@@ -1795,6 +1942,33 @@ function bindUi() {
   const saved = localStorage.getItem('scf-name') || '';
   if (saved) dom.inputName.value = saved;
 
+  // ---- 人机难度滑条（记住上次选择；默认 3 困难 = 原来的最高强度）----
+  const savedLevel = Number(localStorage.getItem('scf-ai-level'));
+  aiLevelPref = savedLevel === 1 || savedLevel === 2 || savedLevel === 3 ? savedLevel : 3;
+  dom.aiLevel.value = String(aiLevelPref);
+  dom.aiLevelName.textContent = AI_LEVEL_NAMES[aiLevelPref];
+  dom.aiLevel.addEventListener('input', () => {
+    aiLevelPref = Math.max(1, Math.min(3, Number(dom.aiLevel.value) || 3));
+    dom.aiLevelName.textContent = AI_LEVEL_NAMES[aiLevelPref];
+    localStorage.setItem('scf-ai-level', String(aiLevelPref));
+  });
+
+  // ---- 三连提示开关（房主开局前决定；人机对战在首页选，双人房可在等待页改）----
+  threatHintPref = localStorage.getItem('scf-threat-hint') === '1';
+  dom.optThreat.checked = threatHintPref;
+  dom.waitThreat.checked = threatHintPref;
+  dom.optThreat.addEventListener('change', () => {
+    threatHintPref = dom.optThreat.checked;
+    dom.waitThreat.checked = threatHintPref;
+    localStorage.setItem('scf-threat-hint', threatHintPref ? '1' : '0');
+  });
+  dom.waitThreat.addEventListener('change', () => {
+    threatHintPref = dom.waitThreat.checked;
+    dom.optThreat.checked = threatHintPref;
+    localStorage.setItem('scf-threat-hint', threatHintPref ? '1' : '0');
+    if (wsConnected) wsSend({ type: 'option', key: 'threatHint', value: threatHintPref });
+  });
+
   dom.inputCode.addEventListener('input', () => {
     dom.inputCode.value = dom.inputCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
   });
@@ -1809,7 +1983,7 @@ function bindUi() {
     localStorage.setItem('scf-name', name);
     myName = name;
     awaitingRoom = true;
-    wsSend({ type: 'create', name });
+    wsSend({ type: 'create', name, threatHint: threatHintPref });
   });
 
   dom.btnSolo.addEventListener('click', () => {
@@ -1819,7 +1993,7 @@ function bindUi() {
     localStorage.setItem('scf-name', name);
     myName = name;
     awaitingRoom = true;
-    wsSend({ type: 'solo', name });
+    wsSend({ type: 'solo', name, difficulty: aiLevelPref, threatHint: threatHintPref });
   });
 
   dom.btnJoin.addEventListener('click', () => {
@@ -2120,6 +2294,7 @@ function animate() {
   }
   updateCameraTween(now);
   updateGlow(now);
+  updateThreatFx(now);
   updateWallVisibility();
 
   renderer.render(scene, camera);
@@ -2180,6 +2355,21 @@ window.__scf = {
       emissiveHex: winGlow.meshes.map((m) => m.material.emissive.getHex()),
       intensity: winGlow.meshes.map((m) => +m.material.emissiveIntensity.toFixed(3)),
     } : null,
+    aiLevel: state && state.solo ? state.aiLevel : 0,
+    threatHint: state ? !!state.threatHint : false,
+    threats: state && state.board ? findThreatLines(state.board).map((t) => ({
+      player: t.player, key: t.key, empty: t.empty, cells: t.cells,
+    })) : [],
+    threatFx: threatFx.map((f) => ({
+      key: f.key,
+      player: f.player,
+      ms: Math.round(performance.now() - f.start),
+      opacity: +f.mat.opacity.toFixed(3),
+      markOpacity: +f.markMat.opacity.toFixed(3),
+      stoneIntensity: f.stones.length ? +f.stones[0].material.emissiveIntensity.toFixed(3) : 0,
+      stoneEmissive: f.stones.length ? f.stones[0].material.emissive.getHex() : 0,
+      lineHex: f.mat.color.getHex(),
+    })),
   }),
   getFalling: () => falling.map((f) => ({
     y: +f.mesh.position.y.toFixed(3),
