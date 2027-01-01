@@ -164,6 +164,7 @@ async function main() {
     console.log('\n2) 再来一局 → 白方竖直四连获胜 → 维持原来的金色');
     await ev(page, `document.getElementById('btn-rematch').click()`);
     await waitFor(() => ev(page, "window.__scf.getState().status === 'playing' && window.__scf.getState().moveCount === 0"), 'rematch playing');
+    await waitFor(() => ev(page, 'window.__scf.getDebug().rematchFx === null'), 'rematch flight done', 8000);
     await waitFor(() => ev(page, 'window.__scf.getDebug().cameraTween === false'), 'rematch tween', 12000);
     await sleep(300);
     mv = 0;
