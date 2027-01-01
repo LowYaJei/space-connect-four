@@ -1944,15 +1944,76 @@ function bindUi() {
   const saved = localStorage.getItem('scf-name') || '';
   if (saved) dom.inputName.value = saved;
 
-  // ---- 人机难度滑条（记住上次选择；默认 3 困难 = 原来的最高强度）----
+  // ---- 人机难度滑条（自绘：可丝滑拖动 + 靠近档位磁吸；记住上次选择；默认 3 困难 = 原来的最高强度）----
   const savedLevel = Number(localStorage.getItem('scf-ai-level'));
   aiLevelPref = savedLevel === 1 || savedLevel === 2 || savedLevel === 3 ? savedLevel : 3;
-  dom.aiLevel.value = String(aiLevelPref);
-  dom.aiLevelName.textContent = AI_LEVEL_NAMES[aiLevelPref];
-  dom.aiLevel.addEventListener('input', () => {
-    aiLevelPref = Math.max(1, Math.min(3, Number(dom.aiLevel.value) || 3));
-    dom.aiLevelName.textContent = AI_LEVEL_NAMES[aiLevelPref];
-    localStorage.setItem('scf-ai-level', String(aiLevelPref));
+
+  function setAiLevel(v, save = true) {
+    const lv = Math.max(1, Math.min(3, Math.round(Number(v) || 3)));
+    aiLevelPref = lv;
+    dom.aiLevel.dataset.value = String(lv);
+    dom.aiLevel.setAttribute('aria-valuenow', String(lv));
+    dom.aiLevel.setAttribute('aria-valuetext', AI_LEVEL_NAMES[lv]);
+    dom.aiLevel.style.setProperty('--frac', String((lv - 1) / 2));
+    dom.aiLevelName.textContent = AI_LEVEL_NAMES[lv];
+    if (save) localStorage.setItem('scf-ai-level', String(lv));
+  }
+  setAiLevel(aiLevelPref, false);
+
+  // 指针横坐标 → 0..1（滑轨两端各留 12px 给拇指半径）
+  const sliderFrac = (clientX) => {
+    const r = dom.aiLevel.getBoundingClientRect();
+    const usable = Math.max(1, r.width - 24);
+    return Math.max(0, Math.min(1, (clientX - r.left - 12) / usable));
+  };
+  let sliding = false;
+  // 拖动中：拇指跟手；拖到离某个档位足够近（±0.24）→ 自动吸过去；名称实时显示最近档位
+  const slideTo = (clientX) => {
+    const raw = 1 + sliderFrac(clientX) * 2; // 1..3 连续值
+    const near = Math.round(raw);
+    const frac = Math.abs(raw - near) <= 0.24 ? (near - 1) / 2 : (raw - 1) / 2; // 磁吸
+    dom.aiLevel.style.setProperty('--frac', String(frac));
+    dom.aiLevel.dataset.value = String(near);
+    dom.aiLevel.setAttribute('aria-valuenow', String(near));
+    dom.aiLevel.setAttribute('aria-valuetext', AI_LEVEL_NAMES[near]);
+    dom.aiLevelName.textContent = AI_LEVEL_NAMES[near];
+    return near;
+  };
+  dom.aiLevel.addEventListener('pointerdown', (e) => {
+    if (e.button != null && e.button !== 0) return;
+    sliding = true;
+    dom.aiLevel.classList.add('dragging');
+    dom.aiLevel.classList.remove('snapping');
+    try { dom.aiLevel.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    slideTo(e.clientX);
+    e.preventDefault();
+  });
+  dom.aiLevel.addEventListener('pointermove', (e) => {
+    if (!sliding) return;
+    slideTo(e.clientX);
+    e.preventDefault();
+  });
+  const endSlide = (e) => {
+    if (!sliding) return;
+    sliding = false;
+    dom.aiLevel.classList.remove('dragging');
+    let lv = Number(dom.aiLevel.dataset.value) || 3;
+    if (e.type !== 'pointercancel' && typeof e.clientX === 'number' && e.clientX > 0) lv = slideTo(e.clientX);
+    dom.aiLevel.classList.add('snapping');
+    setTimeout(() => dom.aiLevel.classList.remove('snapping'), 220);
+    setAiLevel(lv); // 松手 → 吸附到最近档位并保存
+  };
+  dom.aiLevel.addEventListener('pointerup', endSlide);
+  dom.aiLevel.addEventListener('pointercancel', endSlide);
+  dom.aiLevel.addEventListener('keydown', (e) => {
+    let lv = aiLevelPref;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') lv -= 1;
+    else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') lv += 1;
+    else if (e.key === 'Home') lv = 1;
+    else if (e.key === 'End') lv = 3;
+    else return;
+    e.preventDefault();
+    setAiLevel(lv);
   });
 
   // ---- 三连提示开关（房主开局前决定；人机对战在首页选，双人房可在等待页改）----
