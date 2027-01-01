@@ -35,6 +35,20 @@ const MATE = 100000;
 const TIMEOUT = Symbol('ai-timeout');
 let deadline = 0;
 
+/**
+ * 难度档位（1 = 简单 / 2 = 普通 / 3 = 困难=原来的最高强度）
+ *  - maxDepth / timeBudget：搜索深度与时间预算（低档搜得浅）
+ *  - blunder：每步「不走最优」的概率；blunderTop：手滑时从「次优的前几个候选」里随机挑
+ *    （不是随机乱下 —— 仍从搜索出的候选里选，只是偶尔看漏/走软）
+ *  - 困难档：blunder = 0 → 和以前完全一样，总是走搜索最优解
+ */
+const LEVELS = {
+  1: { name: '简单', maxDepth: 2, timeBudget: 130, blunder: 0.4, blunderTop: 4 },
+  2: { name: '普通', maxDepth: 4, timeBudget: 320, blunder: 0.12, blunderTop: 3 },
+  3: { name: '困难', maxDepth: 6, timeBudget: 650, blunder: 0, blunderTop: 0 },
+};
+const DEFAULT_LEVEL = 3;
+
 /** 假设 (x,y,z) 已经是 player 的子，检查是否成四连线 */
 function isWinAt(board, x, y, z, player) {
   for (const li of LINES_BY_CELL[idx(x, y, z)]) {
@@ -115,17 +129,23 @@ let nodeCount = 0;
 /**
  * 选一手：返回 { x, z }；无棋可下返回 null。
  * @param {Uint8Array|number[]} board 64 格棋盘（0 空 / 1 白 / 2 棕）
- * @param {{ timeBudget?: number, maxDepth?: number }} [options]
+ * @param {{ level?: number, timeBudget?: number, maxDepth?: number, player?: number, rng?: () => number }} [options]
+ *   level 1=简单 2=普通 3=困难（默认 3，即原来的最高强度）；player 默认棕方（AI），传 1 可让白方用同一套搜索（自对弈测试用）
  */
 function chooseAiMove(board, options = {}) {
-  const timeBudget = options.timeBudget != null ? options.timeBudget : 600;
-  const maxDepth = options.maxDepth != null ? options.maxDepth : 6;
+  const level = LEVELS[options.level] ? Number(options.level) : DEFAULT_LEVEL;
+  const prof = LEVELS[level];
+  const player = options.player === HUMAN ? HUMAN : AI;
+  const opp = player === AI ? HUMAN : AI;
+  const timeBudget = options.timeBudget != null ? options.timeBudget : prof.timeBudget;
+  const maxDepth = options.maxDepth != null ? options.maxDepth : prof.maxDepth;
+  const rng = typeof options.rng === 'function' ? options.rng : Math.random;
   const b = Uint8Array.from(board);
 
-  const rootMoves = orderedMoves(b, AI);
+  const rootMoves = orderedMoves(b, player);
   if (!rootMoves.length) return null;
 
-  // 1) 能一步成四 → 直接赢
+  // 1) 能一步成四 → 直接赢（所有难度都会）
   if (rootMoves[0].win) return { x: rootMoves[0].x, z: rootMoves[0].z };
 
   deadline = Date.now() + timeBudget;
@@ -133,36 +153,55 @@ function chooseAiMove(board, options = {}) {
 
   let best = rootMoves[0];
   let bestScore = -Infinity;
+  let lastScores = null; // 最近一轮「完整跑完」的根节点分数（用于低难度的 blunder）
 
   for (let depth = 2; depth <= maxDepth; depth++) {
+    const iterScores = new Array(rootMoves.length).fill(-Infinity);
     let iterBest = null;
     let iterScore = -Infinity;
     let alpha = -Infinity;
+    let completed = true;
     try {
       for (let i = 0; i < rootMoves.length; i++) {
         const mv = rootMoves[i];
-        b[mv.cell] = AI;
+        b[mv.cell] = player;
         let score;
         if (mv.win) score = MATE + depth * 100;
-        else if (depth <= 1) score = evaluate(b, AI);
-        else score = -negamax(b, depth - 1, -Infinity, -alpha, HUMAN);
+        else if (depth <= 1) score = evaluate(b, player);
+        else score = -negamax(b, depth - 1, -Infinity, -alpha, opp);
         b[mv.cell] = EMPTY;
+        iterScores[i] = score;
         if (score > iterScore) { iterScore = score; iterBest = mv; }
         if (score > alpha) alpha = score;
       }
     } catch (e) {
       if (e !== TIMEOUT) throw e;
+      completed = false;
       if (iterBest) { best = iterBest; bestScore = iterScore; }
       break;
     }
     if (iterBest) { best = iterBest; bestScore = iterScore; }
+    if (completed) lastScores = iterScores;
     // 已找到必胜（或必败）→ 不用再深搜
     if (bestScore >= MATE - 10000) break;
     if (bestScore <= -MATE + 10000) break;
     if (Date.now() > deadline) break;
   }
 
+  // 难度：低档有概率「手滑」——不选最优，从次优的候选里随机挑（仍是搜索出的合理走法）
+  if (prof.blunder > 0 && lastScores && rng() < prof.blunder) {
+    const ranked = rootMoves
+      .map((mv, i) => ({ mv, s: lastScores[i] }))
+      .filter((x) => x.s > -Infinity)
+      .sort((a, b2) => b2.s - a.s);
+    const pool = ranked.slice(1, 1 + prof.blunderTop);
+    if (pool.length) {
+      const pick = pool[Math.floor(rng() * pool.length)];
+      best = pick.mv;
+    }
+  }
+
   return { x: best.x, z: best.z };
 }
 
-module.exports = { chooseAiMove, evaluate, isWinAt, orderedMoves, MATE };
+module.exports = { chooseAiMove, evaluate, isWinAt, orderedMoves, MATE, LEVELS, DEFAULT_LEVEL };
