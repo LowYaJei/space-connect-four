@@ -1391,7 +1391,8 @@ function updateCameraTween(now) {
   if (!cameraTween) return;
   const tw = cameraTween;
   const t = Math.min(1, (now - tw.start) / tw.duration);
-  const e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+  // 视角缓动：由快变慢（ease-out cubic）—— 起步转得快，临近到位慢慢停住
+  const e = 1 - Math.pow(1 - t, 3);
   camera.position.lerpVectors(tw.fromPos, tw.toPos, e);
   controls.target.lerpVectors(tw.fromTarget, tw.toTarget, e);
   camera.lookAt(controls.target);
@@ -1911,7 +1912,7 @@ function presentWin(st) {
   const tp2 = performance.now();
   // 获胜取景可能比平时允许的最近距离更近一点：临时放宽 minDistance
   controls.minDistance = Math.min(MIN_ZOOM, view.dist - 0.05);
-  tweenCamera(view.pos, view.center, 1500);
+  tweenCamera(view.pos, view.center, 3000); // 慢两倍（原 1500ms）+ ease-out 由快变慢
   const tp2c = performance.now();
   playWinChime();
   const tp2b = performance.now();
@@ -1969,10 +1970,10 @@ function hideResult() {
    ============================================================ */
 const REMATCH_FLIGHT_TOTAL = 1080; // 最后一批棋子的起飞时刻（飞行段 ≈ 1.08s）
 const REMATCH_RESULT_MS = 320;     // 结算框下滑动画时长
-const REMATCH_CAM_IN_MS = 320;     // 起飞前：镜头先「拉到最远 + 转向俯视全景」的时间
-const REMATCH_BACK_MS = 300;       // 飞完：镜头转回初始视角的时间
+const REMATCH_CAM_IN_MS = 640;     // 起飞前：镜头先「拉到最远 + 转向俯视全景」的时间（原 320 ×2）
+const REMATCH_BACK_MS = 600;       // 飞完：镜头转回初始视角的时间（原 300 ×2）
 const REMATCH_FADE_FROM = 0.72;    // 飞行进度超过这个值开始淡出
-// 整体 ≈ 1.7s：镜头 320 + 飞行 ~1080 + 归位 300
+// 整体 ≈ 2.3s：镜头 640 + 飞行 ~1080 + 归位 600（视角缓动都是「由快变慢」ease-out）
 
 /** 再来一局过场用：最远的俯视全景机位（同时缩小 + 转向看得最清楚的角度）
  *  - 方位角跟初始机位一致，俯角抬到 42° → 整个棋盘 + 上空都看得清（棋子往天上飞）
