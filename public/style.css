@@ -666,6 +666,16 @@ input:focus {
 .result-card p { margin: 0 0 13px; color: #b8c6e0; font-size: 13.5px; }
 .result-actions { display: flex; justify-content: center; align-items: center; gap: 8px; }
 
+/* 再来一局：结算框整体向下滑出（过渡过场第一步） */
+.result.leaving { pointer-events: none; }
+.result.leaving .result-card {
+  animation: resultDrop 0.32s cubic-bezier(0.45, 0, 0.75, 0.4) both;
+}
+@keyframes resultDrop {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(150%) scale(0.96); }
+}
+
 /* ---------- Toast ---------- */
 .toast {
   position: fixed;
