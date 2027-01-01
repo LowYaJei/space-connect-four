@@ -88,6 +88,7 @@ const dom = {
   inputName: $('input-name'), inputCode: $('input-code'),
   aiLevel: $('ai-level'), aiLevelName: $('ai-level-name'),
   optThreat: $('opt-threat'), waitThreat: $('wait-threat'),
+  soloStarter: $('solo-starter'), waitStarter: $('wait-starter'),
   btnCreate: $('btn-create'), btnJoin: $('btn-join'), btnSolo: $('btn-solo'),
   waitCode: $('wait-code'), btnCopyCode: $('btn-copy-code'), waitMe: $('wait-me'), btnCancelWait: $('btn-cancel-wait'),
   result: $('result'), resultTitle: $('result-title'), resultSub: $('result-sub'),
@@ -112,6 +113,7 @@ let toastTimer = null;
 const AI_LEVEL_NAMES = ['', '简单', '普通', '困难'];
 let aiLevelPref = 3;        // 人机对战难度偏好（1 简单 / 2 普通 / 3 困难），存 localStorage
 let threatHintPref = false; // 三连提示开关偏好（房主开局前决定），存 localStorage
+let soloStarterPref = 0;    // 人机对战先手偏好：0 我先手 / 1 电脑先手，存 localStorage
 
 // ---------- Three.js 状态 ----------
 let renderer, scene, camera, controls, clock;
@@ -1727,6 +1729,14 @@ function onMessage(m) {
 /* ============================================================
    服务器状态处理
    ============================================================ */
+/** 等待页「谁先手」分段按钮与房间当前 starter 同步 */
+function syncWaitStarterUi(st) {
+  const cur = st && st.starter === 1 ? 1 : 0;
+  for (const b of dom.waitStarter.querySelectorAll('.seg-btn')) {
+    b.setAttribute('aria-pressed', Number(b.dataset.starter) === cur ? 'true' : 'false');
+  }
+}
+
 function onState(st) {
   if (!awaitingRoom) return;
 
@@ -1740,8 +1750,9 @@ function onState(st) {
     dom.hudCode.textContent = st.code;
     dom.hudCodeLabel.textContent = '房间';
     dom.waitThreat.checked = !!st.threatHint;
+    syncWaitStarterUi(st);
     const host = st.players[0];
-    dom.waitMe.textContent = `你执白 · 白方先手${host ? ' · ' + host.name : ''}`;
+    dom.waitMe.textContent = `你执白 · ${st.starter === 1 ? '客人先手' : '你先手'}${host ? ' · ' + host.name : ''}`;
     return;
   }
 
@@ -2032,6 +2043,31 @@ function bindUi() {
     if (wsConnected) wsSend({ type: 'option', key: 'threatHint', value: threatHintPref });
   });
 
+  // ---- 人机对战：谁先手（首页分段按钮；0 我先手 / 1 电脑先手；记住上次选择）----
+  soloStarterPref = localStorage.getItem('scf-starter') === '1' ? 1 : 0;
+  const syncSoloStarterUi = () => {
+    for (const b of dom.soloStarter.querySelectorAll('.seg-btn')) {
+      b.setAttribute('aria-pressed', Number(b.dataset.starter) === soloStarterPref ? 'true' : 'false');
+    }
+  };
+  syncSoloStarterUi();
+  dom.soloStarter.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn');
+    if (!b) return;
+    soloStarterPref = Number(b.dataset.starter) === 1 ? 1 : 0;
+    localStorage.setItem('scf-starter', String(soloStarterPref));
+    syncSoloStarterUi();
+  });
+
+  // ---- 等待页：房主选谁先手（开局前可改；服务器校验只有房主 + 仅等待阶段）----
+  dom.waitStarter.addEventListener('click', (e) => {
+    const b = e.target.closest('.seg-btn');
+    if (!b || !state || state.status !== 'waiting') return;
+    const v = Number(b.dataset.starter) === 1 ? 1 : 0;
+    if (v === state.starter) return;
+    wsSend({ type: 'option', key: 'starter', value: v });
+  });
+
   dom.inputCode.addEventListener('input', () => {
     dom.inputCode.value = dom.inputCode.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
   });
@@ -2056,7 +2092,7 @@ function bindUi() {
     localStorage.setItem('scf-name', name);
     myName = name;
     awaitingRoom = true;
-    wsSend({ type: 'solo', name, difficulty: aiLevelPref, threatHint: threatHintPref });
+    wsSend({ type: 'solo', name, difficulty: aiLevelPref, threatHint: threatHintPref, starter: soloStarterPref });
   });
 
   dom.btnJoin.addEventListener('click', () => {
