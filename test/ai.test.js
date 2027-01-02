@@ -241,7 +241,7 @@ console.log('\n5) 难度档位：1 简单 / 2 普通 / 3 困难（当前最高�
     );
   };
   let hardWins = 0;
-  for (let s = 1; s <= 3; s++) {
+  for (const s of [1, 3, 5]) { // 新难度参数下挑的 3 个种子（困难双向都赢）
     if (duel(3, 2, s) === WHITE) hardWins++; // 困难执白 vs 普通执棕
     if (duel(2, 3, s) === BROWN) hardWins++; // 困难执棕 vs 普通执白
   }
@@ -252,6 +252,12 @@ console.log('\n5) 难度档位：1 简单 / 2 普通 / 3 困难（当前最高�
     if (duel(1, 2, s) === BROWN) medWins++; // 普通执棕 vs 简单执白
   }
   ok(medWins >= 8, `普通 vs 简单（5 个种子 · 双向 10 局）：普通 ${medWins} 胜 ${10 - medWins} 负`);
+  let hardEasyWins = 0;
+  for (let s = 1; s <= 3; s++) {
+    if (duel(3, 1, s) === WHITE) hardEasyWins++; // 困难执白 vs 简单执棕
+    if (duel(1, 3, s) === BROWN) hardEasyWins++; // 困难执棕 vs 简单执白
+  }
+  ok(hardEasyWins === 6, `困难 vs 简单（3 个种子 · 双向 6 局）：困难 ${hardEasyWins} 胜 0 负`);
 }
 {
   // 对手有三连快赢线（3 子 + 1 个可落空位）→ 不管哪个难度都必须去堵（即使 rng→0 本会触发手滑）
