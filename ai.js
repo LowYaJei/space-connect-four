@@ -41,10 +41,12 @@ let deadline = 0;
  *  - blunder：每步「不走最优」的概率；blunderTop：手滑时从「次优的前几个候选」里随机挑
  *    （不是随机乱下 —— 仍从搜索出的候选里选，只是偶尔看漏/走软）
  *  - 困难档：blunder = 0 → 和以前完全一样，总是走搜索最优解
+ *  - 简单档更「送」：深度 2、70% 手滑 + 候选池放到 #2~#9 → 明显更容易被打败；
+ *    普通档：深度 3、18% 手滑 + 池 4；困难不变 → 三档梯度拉开。
  */
 const LEVELS = {
-  1: { name: '简单', maxDepth: 2, timeBudget: 130, blunder: 0.4, blunderTop: 4 },
-  2: { name: '普通', maxDepth: 4, timeBudget: 320, blunder: 0.12, blunderTop: 3 },
+  1: { name: '简单', maxDepth: 2, timeBudget: 110, blunder: 0.7, blunderTop: 8 },
+  2: { name: '普通', maxDepth: 3, timeBudget: 220, blunder: 0.18, blunderTop: 4 },
   3: { name: '困难', maxDepth: 6, timeBudget: 650, blunder: 0, blunderTop: 0 },
 };
 const DEFAULT_LEVEL = 3;
