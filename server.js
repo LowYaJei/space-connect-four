@@ -25,6 +25,7 @@ const {
   idx,
   LINES,
   findWinLine,
+  findWinLines,
   lowestEmpty,
 } = require('./game-logic');
 const { chooseAiMove, LEVELS: AI_LEVELS } = require('./ai');
@@ -194,7 +195,7 @@ const clientErrors = []; // 最近 40 条客户端错误（/api/client-error 上
  * @typedef {{
  *   code: string, players: Player[], board: Uint8Array,
  *   turn: number, starter: number, status: 'waiting'|'playing'|'over',
- *   winner: number, winLine: [number,number,number][]|null,
+ *   winner: number, winLine: [number,number,number][]|null, winLines: [number,number,number][][],
  *   moveCount: number, lastMove: {x:number,y:number,z:number,player:number}|null
  * }} Room
  */
@@ -220,6 +221,7 @@ function newRoom() {
     status: 'waiting',
     winner: -1,
     winLine: null,
+    winLines: [],
     moveCount: 0,
     lastMove: null,
     threatHint: false, // 三连提示：3 子 + 1 可落空位 → 那条线闪烁（房主开局前决定）
@@ -234,6 +236,7 @@ function resetRound(room) {
   room.turn = room.starter;
   room.winner = -1;
   room.winLine = null;
+  room.winLines = [];
   room.moveCount = 0;
   room.lastMove = null;
   room.status = room.players.length >= 2 ? 'playing' : 'waiting';
@@ -251,6 +254,7 @@ function publicState(room) {
     starter: room.starter,
     winner: room.winner,
     winLine: room.winLine,
+    winLines: room.winLines || [],
     moveCount: room.moveCount,
     lastMove: room.lastMove,
     threatHint: !!room.threatHint,
@@ -461,16 +465,18 @@ function handleMove(ws, msg) {
   room.moveCount += 1;
   room.lastMove = { x, y, z, player: player.index };
 
-  const win = findWinLine(room.board);
-  if (win) {
+  const wins = findWinLines(room.board);
+  if (wins.length) {
     room.status = 'over';
     room.winner = player.index;
-    room.winLine = win.line;
+    room.winLines = wins.map((w) => w.line); // 一手连成多条时全部记下
+    room.winLine = room.winLines[0];         // 兼容旧字段：第一条
   } else if (room.moveCount >= CELLS) {
     // 64 格全满且无人连线 → 平局
     room.status = 'over';
     room.winner = -1;
     room.winLine = null;
+    room.winLines = [];
   } else {
     room.turn = 1 - room.turn;
   }
