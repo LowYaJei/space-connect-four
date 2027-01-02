@@ -26,7 +26,7 @@ const BASE_SIZE = (SIZE - 1) * SPACING + 2.7;
 
 // 房间尺寸（加大加高：默认视角旋转时镜头始终留在室内，不会穿越墙面）
 const FLOOR_Y = -2.8;
-const ROOM_HALF = 19;
+const ROOM_HALF = 27;     // 横向 54×54（原 19→38）：镜头能退得更远 → 棋盘可以缩得更小（仍不越墙）
 const CEIL_Y = 16;
 const TABLE_LEG_TOP = -0.6;
 
@@ -34,6 +34,8 @@ const DEFAULT_CAM_POS = new THREE.Vector3(10.5, 10.3, 13.2);
 const DEFAULT_CAM_TARGET = new THREE.Vector3(0, 2.4, 0);
 const MIN_ZOOM = 13.5;   // 最近只到「看清半张棋盘」，不允许贴脸
 const MAX_ZOOM = 32;     // 最远能把整间房收进画面
+const ROOM_SCALE = ROOM_HALF / 19; // 墙面布景横向位置/宽度按房间放大比例同步（高度 / 天花板不变）
+const WINVIEW_BOUND = 18.1;        // 获胜取景候选的水平活动范围（= 旧房间 19−0.9，冻结 → 房间放大不改变取景结果）
 
 const COL_GLOW = 0xffc247;        // 白方获胜：暖金色发光
 const COL_GLOW_BROWN = 0x8a4b22;  // 棕方获胜：用和木色一样的棕色发光（保持棕色，别被金色染成和白色一样）
@@ -362,7 +364,7 @@ function makeFloorTexture() {
     }
   });
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(9, 9); // 地板放大 3 倍（114）后同步 3 倍平铺 → 木板大小和之前一样（3×3@38）
+  tex.repeat.set(9 * ROOM_SCALE, 9 * ROOM_SCALE); // 地板随房间放大（现在 162×162）：平铺同步放大 → 木板大小不变
   return tex;
 }
 
@@ -676,13 +678,13 @@ function buildRoom() {
   scene.add(floor);
 
   // 圆地毯
-  const rug = new THREE.Mesh(new THREE.CircleGeometry(10.5, 64), new THREE.MeshStandardMaterial({ color: 0x5b3d56, roughness: 1 }));
+  const rug = new THREE.Mesh(new THREE.CircleGeometry(10.5 * ROOM_SCALE, 64), new THREE.MeshStandardMaterial({ color: 0x5b3d56, roughness: 1 }));
   rug.rotation.x = -Math.PI / 2;
   rug.position.y = FLOOR_Y + 0.02;
   rug.receiveShadow = true;
   scene.add(rug);
 
-  const rugRing = new THREE.Mesh(new THREE.RingGeometry(8.9, 9.8, 64), new THREE.MeshStandardMaterial({ color: 0x8f6a83, roughness: 1 }));
+  const rugRing = new THREE.Mesh(new THREE.RingGeometry(8.9 * ROOM_SCALE, 9.8 * ROOM_SCALE, 64), new THREE.MeshStandardMaterial({ color: 0x8f6a83, roughness: 1 }));
   rugRing.rotation.x = -Math.PI / 2;
   rugRing.position.y = FLOOR_Y + 0.03;
   rugRing.receiveShadow = true;
@@ -691,7 +693,7 @@ function buildRoom() {
   // ---- 四面墙 + 天花板 ----
   const wallTex = makeWallTexture();
   wallTex.wrapS = wallTex.wrapT = THREE.RepeatWrapping;
-  wallTex.repeat.set(8, 4);
+  wallTex.repeat.set(8 * ROOM_SCALE, 4); // 墙面变宽 → 平铺同步加多，墙纸密度不变
   const wallMat = new THREE.MeshStandardMaterial({ map: wallTex, roughness: 0.95 });
   const wallH = CEIL_Y - FLOOR_Y;
   const wallCY = (CEIL_Y + FLOOR_Y) / 2;
@@ -737,30 +739,30 @@ function buildRoom() {
     addBox(g, ROOM_HALF * 2, 0.28, 0.2, 0, FLOOR_Y + 0.14, 0.1, baseMat);
   }
 
-  // ---- 背墙：三幅画 ----
-  addFramedArt(walls.back, -9.0, 9.6, 5.0, 3.6, 0);
-  addFramedArt(walls.back, -0.5, 9.8, 6.4, 4.4, 1);
-  addFramedArt(walls.back, 8.2, 9.4, 3.8, 4.6, 2);
+  // ---- 背墙：三幅画（位置/尺寸随房间横向等比放大 ROOM_SCALE；高度方向不动，仍在天花板之下）----
+  addFramedArt(walls.back, -9.0 * ROOM_SCALE, 9.6, 5.0 * ROOM_SCALE, 3.6 * ROOM_SCALE, 0);
+  addFramedArt(walls.back, -0.5 * ROOM_SCALE, 9.8, 6.4 * ROOM_SCALE, 4.4 * ROOM_SCALE, 1);
+  addFramedArt(walls.back, 8.2 * ROOM_SCALE, 9.4, 3.8 * ROOM_SCALE, 4.6 * ROOM_SCALE, 2);
 
   // ---- 左墙：书架 + 挂钟 + 小画 ----
-  addBookshelf(walls.left, -2.0, FLOOR_Y + 0.4, 6.4, 9.0);
-  addWallClock(walls.left, 6.5, 10.5, 1.25);
-  addFramedArt(walls.left, -9.5, 9.0, 4.0, 3.0, 2);
+  addBookshelf(walls.left, -2.0 * ROOM_SCALE, FLOOR_Y + 0.4, 6.4 * ROOM_SCALE, 9.0 * ROOM_SCALE);
+  addWallClock(walls.left, 6.5 * ROOM_SCALE, 10.5, 1.25 * ROOM_SCALE);
+  addFramedArt(walls.left, -9.5 * ROOM_SCALE, 9.0, 4.0 * ROOM_SCALE, 3.0 * ROOM_SCALE, 2);
 
   // ---- 右墙：窗户 + 窗帘 + 两侧挂画 ----
-  addWindow(walls.right, 0, 8.5, 8.0, 6.0);
-  addFramedArt(walls.right, -11.5, 9.2, 3.4, 4.4, 0);
-  addFramedArt(walls.right, 11.5, 9.2, 3.0, 4.0, 1);
+  addWindow(walls.right, 0, 8.5, 8.0 * ROOM_SCALE, 6.0 * ROOM_SCALE);
+  addFramedArt(walls.right, -11.5 * ROOM_SCALE, 9.2, 3.4 * ROOM_SCALE, 4.4 * ROOM_SCALE, 0);
+  addFramedArt(walls.right, 11.5 * ROOM_SCALE, 9.2, 3.0 * ROOM_SCALE, 4.0 * ROOM_SCALE, 1);
 
   // ---- 前墙：照片墙（原来门的位置换成了其他挂画）----
-  addFramedArt(walls.front, -8.6, 9.2, 4.6, 3.4, 0);
-  addFramedArt(walls.front, -2.2, 9.8, 3.2, 4.2, 1);
-  addFramedArt(walls.front, 3.4, 9.0, 4.8, 3.4, 2);
-  addFramedArt(walls.front, 9.6, 9.4, 2.8, 3.8, 0);
+  addFramedArt(walls.front, -8.6 * ROOM_SCALE, 9.2, 4.6 * ROOM_SCALE, 3.4 * ROOM_SCALE, 0);
+  addFramedArt(walls.front, -2.2 * ROOM_SCALE, 9.8, 3.2 * ROOM_SCALE, 4.2 * ROOM_SCALE, 1);
+  addFramedArt(walls.front, 3.4 * ROOM_SCALE, 9.0, 4.8 * ROOM_SCALE, 3.4 * ROOM_SCALE, 2);
+  addFramedArt(walls.front, 9.6 * ROOM_SCALE, 9.4, 2.8 * ROOM_SCALE, 3.8 * ROOM_SCALE, 0);
 
-  // ---- 角落的盆栽 ----
-  addPlant(-15.4, -15.4);
-  addPlant(15.2, -15.2);
+  // ---- 角落的盆栽（随房间放大挪到新的角落）----
+  addPlant(-15.4 * ROOM_SCALE, -15.4 * ROOM_SCALE);
+  addPlant(15.2 * ROOM_SCALE, -15.2 * ROOM_SCALE);
 }
 
 function buildBoard() {
@@ -1241,7 +1243,7 @@ function makeWinViewCtx(line) {
   const tanHalfView = Math.tan(fov / 2) * Math.min(1, camera.aspect);
   const baseDist = Math.max(MIN_ZOOM, (extent / 2) / tanHalfView * 1.45 + 1.8);
 
-  const bound = ROOM_HALF - 0.9;
+  const bound = WINVIEW_BOUND;
   const maxY = CEIL_Y - 0.8;
   const occluders = collectOccluders();
   const plantSpots = [{ x: -15.4, z: -15.4 }, { x: 15.2, z: -15.2 }];
@@ -1384,7 +1386,7 @@ function makeWinViewCtxMulti(lines) {
   const fov = THREE.MathUtils.degToRad(camera.fov);
   const tanHalfView = Math.tan(fov / 2) * Math.min(1, camera.aspect);
   const baseDist = Math.max(MIN_ZOOM, (extent / 2) / tanHalfView * 1.45 + 1.8);
-  const bound = ROOM_HALF - 0.9;
+  const bound = WINVIEW_BOUND;
   const maxY = CEIL_Y - 0.8;
   return {
     multi: true, lines, pts, center, dirs, fov,
@@ -2925,6 +2927,9 @@ window.__scf = {
     resultLeaving: dom.result.classList.contains('leaving'),
     resultHidden: dom.result.classList.contains('hidden'),
     cameraDist: +camera.position.distanceTo(controls.target).toFixed(2),
+    cameraLimits: { minDistance: +controls.minDistance.toFixed(2), maxDistance: +controls.maxDistance.toFixed(2) },
+    wallsVisible: wallGroups.map((w) => w.group.visible),
+    ceilingVisible: ceilingMesh ? ceilingMesh.visible : null,
     fov: camera.fov,
     aspect: camera.aspect,
     transport: usingHttp ? 'http' : 'ws',
