@@ -262,9 +262,11 @@ async function main() {
     const camFlight = await ev(page, 'window.__scf.getCamera()');
     const flightDist = xs.cameraDist, flightElev = elevOf(camFlight);
     console.log(`   镜头到位：dist=${flightDist}，elev=${flightElev}°`);
-    ok(flightDist >= 23 && flightDist <= 26.5, `镜头已推到最远（dist=${flightDist}，初始 18.62）`);
+    ok(flightDist >= 30 && flightDist <= 33.5, `镜头已推到最远（dist=${flightDist}，初始 18.62；房间放大后最远 32）`);
     ok(flightElev >= 38 && flightElev <= 46, `转到了俯视全景（elev=${flightElev}°）`);
     ok(xs.cameraTween === false, '镜头到位后停住不动（飞行中不再转镜头）');
+    ok(Math.abs(camFlight.pos[0]) < 27 && Math.abs(camFlight.pos[2]) < 27, `过场最远机位水平仍在墙内（x=${camFlight.pos[0].toFixed(1)}, z=${camFlight.pos[2].toFixed(1)}）`);
+    ok(xs.wallsVisible.every((v) => v === true), '过场最远机位：四面墙仍可见（没穿墙）');
     ok(xs.rematchFx && xs.rematchFx.phase === 'flight', '采样时仍在飞行阶段');
 
     d = await dbg();
