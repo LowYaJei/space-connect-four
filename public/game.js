@@ -119,6 +119,7 @@ let rematchResultTimer = null;  // 结算框下滑后真正隐藏的计时器
 let rematchGate = false;        // 过场还没彻底结束（飞完 + 镜头归位）：期间到达的新 state 先挂起
 let rematchDeferred = null;     // 挂起的最新 state（等过场结束再应用，避免「机器抢着落子」）
 let winPerf = null;             // 结算取景各步耗时（排查「弹『你赢了』那一下卡」用；getDebug().winPerf）
+let winViewInfo = null;         // 本次获胜取景信息（线数 / 遮挡 / 出画 / 机位；getDebug().winViewInfo）
 
 // ---------- Three.js 状态 ----------
 let renderer, scene, camera, controls, clock;
@@ -996,32 +997,45 @@ function updateFalling(dt) {
 /* ============================================================
    获胜特效：发光 + 自动取景
    ============================================================ */
-function startGlow(line, winner) {
+function startGlow(lines, winner) {
   clearWinFx();
   const brownWin = winner === 1;
   const glowHex = brownWin ? COL_GLOW_BROWN : COL_GLOW;
+  const lineHex = brownWin ? LINE_GLOW_BROWN : LINE_GLOW;
   const meshes = [];
-  const pts = [];
+  const seen = new Set();
+  const glowLines = [];
 
-  for (const [x, y, z] of line) {
-    const mesh = pieceMeshes.get(idx(x, y, z));
-    if (mesh) {
-      meshes.push(mesh);
-      mesh.material.emissive.setHex(glowHex);
-      mesh.material.emissiveIntensity = 0.8;
+  // 一手连成多条四连时：所有连线的棋子都发光（同一枚只算一次），每条线各画一条发光连线
+  for (const line of lines) {
+    const pts = [];
+    for (const [x, y, z] of line) {
+      const cellIdx = idx(x, y, z);
+      const mesh = pieceMeshes.get(cellIdx);
+      if (mesh && !seen.has(cellIdx)) {
+        seen.add(cellIdx);
+        meshes.push(mesh);
+        mesh.material.emissive.setHex(glowHex);
+        mesh.material.emissiveIntensity = 0.8;
+      }
+      pts.push(new THREE.Vector3(wx(x), restY(y), wz(z)));
     }
-    pts.push(new THREE.Vector3(wx(x), restY(y), wz(z)));
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineBasicMaterial({ color: lineHex, transparent: true, opacity: 0.75 });
+    const obj = new THREE.Line(geo, mat);
+    scene.add(obj);
+    glowLines.push(obj);
   }
 
-  const geo = new THREE.BufferGeometry().setFromPoints(pts);
-  const mat = new THREE.LineBasicMaterial({ color: brownWin ? LINE_GLOW_BROWN : LINE_GLOW, transparent: true, opacity: 0.75 });
-  glowLine = new THREE.Line(geo, mat);
-  scene.add(glowLine);
-
-  winGlow = { meshes, line: glowLine, start: performance.now(), winner, glowHex, brownWin };
+  glowLine = glowLines[0] || null;
+  winGlow = {
+    meshes, line: glowLine, lines: glowLines, lineCount: glowLines.length,
+    start: performance.now(), winner, glowHex, brownWin,
+  };
 }
 
 function clearWinFx() {
+  const oldLines = winGlow && winGlow.lines ? winGlow.lines : (glowLine ? [glowLine] : []);
   if (winGlow) {
     for (const m of winGlow.meshes) {
       m.material.emissiveIntensity = 0;
@@ -1031,12 +1045,12 @@ function clearWinFx() {
   }
   winGlow = null;
 
-  if (glowLine) {
-    scene.remove(glowLine);
-    glowLine.geometry.dispose();
-    glowLine.material.dispose();
-    glowLine = null;
+  for (const l of oldLines) {
+    scene.remove(l);
+    l.geometry.dispose();
+    l.material.dispose();
   }
+  glowLine = null;
 
   for (const m of pieceMeshes.values()) {
     m.material.emissiveIntensity = 0;
@@ -1054,7 +1068,7 @@ function updateGlow(now) {
     m.material.emissiveIntensity = winGlow.brownWin ? 0.2 + pulse * 0.8 : 0.75 + pulse * 1.5;
     m.scale.setScalar(1 + 0.05 * pulse);
   }
-  if (winGlow.line) winGlow.line.material.opacity = 0.45 + pulse * 0.5;
+  for (const l of winGlow.lines || []) l.material.opacity = 0.45 + pulse * 0.5;
 }
 
 /* ============================================================
@@ -1341,15 +1355,156 @@ function computeWinView(line) {
   return finishWinViewCtx(ctx);
 }
 
+/* ---------- 多条四连（一手同时连成 N 条线）的取景 ----------
+   要求：所有连线上的棋子都进画面、不被挡，且视线不要顺着某条线看（会把那条线压成一个点）。
+   单线时仍用上面的 computeWinView（结果完全不变）；这里只在 lines.length > 1 时使用。 */
+function makeWinViewCtxMulti(lines) {
+  const seen = new Set();
+  const pts = [];
+  for (const line of lines) {
+    for (const [x, y, z] of line) {
+      const i = idx(x, y, z);
+      if (seen.has(i)) continue;
+      seen.add(i);
+      pts.push(new THREE.Vector3(wx(x), restY(y), wz(z)));
+    }
+  }
+  const center = new THREE.Vector3();
+  for (const p of pts) center.add(p);
+  center.multiplyScalar(1 / pts.length);
+
+  const dirs = lines.map((line) => {
+    const a = new THREE.Vector3(wx(line[0][0]), restY(line[0][1]), wz(line[0][2]));
+    const b = new THREE.Vector3(wx(line[3][0]), restY(line[3][1]), wz(line[3][2]));
+    return b.sub(a).normalize();
+  });
+  let extent = 0;
+  for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) extent = Math.max(extent, pts[i].distanceTo(pts[j]));
+
+  const fov = THREE.MathUtils.degToRad(camera.fov);
+  const tanHalfView = Math.tan(fov / 2) * Math.min(1, camera.aspect);
+  const baseDist = Math.max(MIN_ZOOM, (extent / 2) / tanHalfView * 1.45 + 1.8);
+  const bound = ROOM_HALF - 0.9;
+  const maxY = CEIL_Y - 0.8;
+  return {
+    multi: true, lines, pts, center, dirs, fov,
+    baseDist, bound, maxY,
+    occluders: collectOccluders(),
+    plantSpots: [{ x: -15.4, z: -15.4 }, { x: 15.2, z: -15.2 }],
+    ELEVS: [0.22, 0.38, 0.62, 0.9, 1.2, 1.6], // 多线时也试更高的俯角：两条线在屏幕上分得更开
+    candidates: [],
+    best: null,
+  };
+}
+
+function scoreWinViewAzimuthMulti(ctx, i) {
+  const { pts, center, dirs, baseDist, bound, maxY, occluders, plantSpots, ELEVS, candidates, fov } = ctx;
+  const th = (i / WINVIEW_AZ) * Math.PI * 2;
+  const hx = Math.cos(th);
+  const hz = Math.sin(th);
+
+  for (const elev of ELEVS) {
+    const vd = new THREE.Vector3(hx, elev, hz).normalize();
+    let alignMax = 0;
+    let alignSum = 0;
+    for (const d of dirs) {
+      const a = Math.abs(vd.dot(d));
+      if (a > alignMax) alignMax = a;
+      alignSum += a;
+    }
+    if (alignMax > 0.9) continue; // 几乎顺着某条线看 → 那条线被压成一个点
+    const alignAvg = alignSum / dirs.length;
+
+    let d = baseDist;
+    if (Math.abs(vd.x) > 1e-5) d = Math.min(d, ((vd.x > 0 ? bound : -bound) - center.x) / vd.x);
+    if (Math.abs(vd.z) > 1e-5) d = Math.min(d, ((vd.z > 0 ? bound : -bound) - center.z) / vd.z);
+    if (vd.y > 1e-5) d = Math.min(d, (maxY - center.y) / vd.y);
+    if (d < 8.0) continue;
+
+    const pos = center.clone().addScaledVector(vd, d);
+
+    let inPlant = false;
+    for (const pl of plantSpots) {
+      const qx = pos.x - pl.x;
+      const qz = pos.z - pl.z;
+      if (qx * qx + qz * qz < 10.24) { inPlant = true; break; }
+    }
+    if (inPlant) continue;
+
+    const blocked = countBlockedTargets(pos, pts, occluders);
+
+    // 所有棋子都得在画面里：与视线中心的最大夹角要小于 fov/2 的 82%（留边给画框/结算条）
+    let outOfFrame = 0;
+    const back = vd.clone().negate();
+    for (const p of pts) {
+      if (p.clone().sub(pos).angleTo(back) > fov * 0.5 * 0.82) outOfFrame++;
+    }
+
+    // 多条线在屏幕上的投影夹角：太小就会叠在一起 → 罚（要能把多条线分开看）
+    let minSep = Math.PI;
+    const projDirs = [];
+    for (const dir of dirs) {
+      const dd = dir.clone().addScaledVector(vd, -dir.dot(vd));
+      projDirs.push(dd.lengthSq() < 1e-6 ? null : dd.normalize());
+    }
+    for (let a = 0; a < projDirs.length; a++) {
+      for (let b = a + 1; b < projDirs.length; b++) {
+        if (!projDirs[a] || !projDirs[b]) { minSep = 0; continue; }
+        const ang = Math.acos(Math.max(-1, Math.min(1, projDirs[a].dot(projDirs[b]))));
+        if (ang < minSep) minSep = ang;
+      }
+    }
+    const sepPenalty = Math.max(0, 1.0 - minSep) * 55;
+
+    const score =
+      blocked * 120 +
+      outOfFrame * 45 +
+      alignMax * 70 +
+      alignAvg * 25 +
+      sepPenalty +
+      (baseDist - d) * 3 +
+      Math.abs(elev - 0.38) * 25;
+    candidates.push({
+      deg: Math.round((th * 180) / Math.PI), elev,
+      alignMax: +alignMax.toFixed(2), alignAvg: +alignAvg.toFixed(2),
+      sep: +(minSep * 180 / Math.PI).toFixed(1),
+      blocked, outOfFrame, d: +d.toFixed(1), score: +score.toFixed(1),
+    });
+    if (!ctx.best || score < ctx.best.score) {
+      ctx.best = { pos, dist: d, score, deg: Math.round((th * 180) / Math.PI), elev, blocked, outOfFrame };
+    }
+  }
+}
+
+function finishWinViewCtxMulti(ctx) {
+  lastWinViewCandidates = ctx.candidates;
+  const best = ctx.best;
+  if (!best) return computeWinView(ctx.lines[0]); // 兜底（几乎不会走到）
+  const up = new THREE.Vector3(0, 1, 0);
+  const aim = ctx.center.clone().addScaledVector(up, -best.dist * Math.tan(ctx.fov / 2) * 0.13);
+  return { pos: best.pos, center: aim, dist: best.dist, deg: best.deg, elev: best.elev, blocked: best.blocked, outOfFrame: best.outOfFrame };
+}
+
+function computeWinViewMulti(lines) {
+  const ctx = makeWinViewCtxMulti(lines);
+  for (let i = 0; i < WINVIEW_AZ; i++) scoreWinViewAzimuthMulti(ctx, i);
+  return finishWinViewCtxMulti(ctx);
+}
+
+/** 统一入口：单线 → 原来的 computeWinView（结果不变）；多线 → computeWinViewMulti */
+function computeWinViewAny(lines) {
+  return lines.length > 1 ? computeWinViewMulti(lines) : computeWinView(lines[0]);
+}
+
 /* 提前算好获胜取景：最后一枚棋子下落（约 0.7s）的空闲时间里分小段算完，
    这样「弹出你赢了 + 开始转镜头」那一帧不用再同步算 ~13ms 的遮挡检测（不掉帧）。 */
 let winViewPrep = null; // { key, ready }
-function winViewKeyOf(line) { return line.map((c) => c.join(',')).join('|'); }
-function prepareWinView(line) {
+function winViewKeyOf(lines) { return lines.map((line) => line.map((c) => c.join(',')).join('|')).join('||'); }
+function prepareWinView(lines) {
   try {
-    const key = winViewKeyOf(line);
+    const key = winViewKeyOf(lines);
     if (winViewPrep && winViewPrep.key === key) return;
-    const ctx = makeWinViewCtx(line);
+    const ctx = lines.length > 1 ? makeWinViewCtxMulti(lines) : makeWinViewCtx(lines[0]);
     const prep = { key, ready: null };
     winViewPrep = prep;
     let i = 0;
@@ -1358,7 +1513,8 @@ function prepareWinView(line) {
       if (winViewPrep !== prep) return;
       const t0 = performance.now();
       while (i < WINVIEW_AZ) {
-        scoreWinViewAzimuth(ctx, i++);
+        if (ctx.multi) scoreWinViewAzimuthMulti(ctx, i++);
+        else scoreWinViewAzimuth(ctx, i++);
         const elapsed = performance.now() - t0;
         const idleLeft = deadline && typeof deadline.timeRemaining === 'function' ? deadline.timeRemaining() : 6 - elapsed;
         if (elapsed > 3.5 || idleLeft < 1.5) break;
@@ -1367,7 +1523,7 @@ function prepareWinView(line) {
         if (wantIdle) window.requestIdleCallback(step, { timeout: 150 });
         else setTimeout(() => step(), 0);
       } else if (winViewPrep === prep) {
-        prep.ready = finishWinViewCtx(ctx);
+        prep.ready = ctx.multi ? finishWinViewCtxMulti(ctx) : finishWinViewCtx(ctx);
       }
     };
     if (wantIdle) window.requestIdleCallback(step, { timeout: 150 });
@@ -1882,9 +2038,16 @@ function onState(st) {
       pendingEndState = st;
       pendingEndSeq = roundSeq;
       // 最后一枚棋子还要下落 ~0.7s → 趁这会的空闲时间把获胜取景预计算好（弹结算那帧不卡）
-      if (st.winner >= 0 && st.winLine) prepareWinView(st.winLine);
+      if (st.winner >= 0 && st.winLine) prepareWinView(winLinesOf(st));
     }
   }
+}
+
+/** 从 state 取全部获胜线（新字段 winLines；兼容旧字段 winLine） */
+function winLinesOf(st) {
+  if (!st) return [];
+  if (Array.isArray(st.winLines) && st.winLines.length) return st.winLines;
+  return st.winLine ? [st.winLine] : [];
 }
 
 function lineTypeName(line) {
@@ -1901,15 +2064,26 @@ function lineTypeName(line) {
 
 function presentWin(st) {
   const tp0 = performance.now();
-  startGlow(st.winLine, st.winner);
+  const winLineList = winLinesOf(st);
+  startGlow(winLineList, st.winner);
   const tp1 = performance.now();
   // 优先用「棋子下落期间」预计算好的取景（没有就现场算，结果一致）
   let view = null;
-  const vKey = winViewKeyOf(st.winLine);
+  const vKey = winViewKeyOf(winLineList);
   if (winViewPrep && winViewPrep.key === vKey && winViewPrep.ready) view = winViewPrep.ready;
-  if (!view) view = computeWinView(st.winLine);
+  if (!view) view = computeWinViewAny(winLineList);
   winViewPrep = null;
   const tp2 = performance.now();
+  winViewInfo = {
+    lineCount: winLineList.length,
+    blocked: view.blocked != null ? view.blocked : null,
+    outOfFrame: view.outOfFrame != null ? view.outOfFrame : null,
+    dist: +view.dist.toFixed(2),
+    deg: view.deg != null ? view.deg : null,
+    elev: view.elev != null ? view.elev : null,
+    pos: view.pos.toArray().map((v) => +v.toFixed(2)),
+    target: view.center.toArray().map((v) => +v.toFixed(2)),
+  };
   // 获胜取景可能比平时允许的最近距离更近一点：临时放宽 minDistance
   controls.minDistance = Math.min(MIN_ZOOM, view.dist - 0.05);
   tweenCamera(view.pos, view.center, 3000); // 慢两倍（原 1500ms）+ ease-out 由快变慢
@@ -1919,7 +2093,11 @@ function presentWin(st) {
 
   const win = st.winner === myIndex;
   dom.resultTitle.textContent = win ? '你赢了！' : '你输了';
-  dom.resultSub.textContent = `${lineTypeName(st.winLine)} · ${st.winner === 0 ? '白' : '棕'}色棋子连成一线`;
+  const winLabels = winLineList.map(lineTypeName);
+  const colorTxt = st.winner === 0 ? '白' : '棕';
+  dom.resultSub.textContent = winLineList.length > 1
+    ? `一手连成 ${winLineList.length} 条四子线（${winLabels.join(' + ')}） · ${colorTxt}色棋子`
+    : `${winLabels[0] || ''} · ${colorTxt}色棋子连成一线`;
   dom.btnRematch.disabled = false;
   dom.btnRematch.textContent = '再来一局';
   dom.result.classList.remove('leaving');
@@ -2759,11 +2937,14 @@ window.__scf = {
       brownWin: winGlow.brownWin,
       glowHex: winGlow.glowHex,
       lineHex: winGlow.line ? winGlow.line.material.color.getHex() : null,
+      lineCount: winGlow.lineCount || (winGlow.lines ? winGlow.lines.length : 1),
+      lineHexes: (winGlow.lines || []).map((l) => l.material.color.getHex()),
       count: winGlow.meshes.length,
       emissiveHex: winGlow.meshes.map((m) => m.material.emissive.getHex()),
       intensity: winGlow.meshes.map((m) => +m.material.emissiveIntensity.toFixed(3)),
     } : null,
     winPerf,
+    winViewInfo,
     aiLevel: state && state.solo ? state.aiLevel : 0,
     threatHint: state ? !!state.threatHint : false,
     threats: state && state.board ? findThreatLines(state.board).map((t) => ({
@@ -2789,6 +2970,15 @@ window.__scf = {
   })),
   columnScreenPoint(x, z) {
     const p = new THREE.Vector3(wx(x), 2.2, wz(z)).project(camera);
+    const rect = renderer.domElement.getBoundingClientRect();
+    return {
+      x: rect.left + ((p.x + 1) / 2) * rect.width,
+      y: rect.top + ((1 - p.y) / 2) * rect.height,
+    };
+  },
+  /** 某个格子棋心的屏幕坐标（测试多线取景：所有连线棋子都要在画面里） */
+  cellScreen(x, y, z) {
+    const p = new THREE.Vector3(wx(x), restY(y), wz(z)).project(camera);
     const rect = renderer.domElement.getBoundingClientRect();
     return {
       x: rect.left + ((p.x + 1) / 2) * rect.width,
