@@ -96,6 +96,10 @@ tunnelmole 只代理 HTTP、**不支持 WebSocket**。因此客户端加了**自
 | --- | --- |
 | ![中盘](docs/screenshots/midgame.png) | ![获胜](docs/screenshots/win.png) |
 
+| 双四连：两条线都亮、镜头把 7 枚都收进画面 | |
+| --- | --- |
+| ![双四连](docs/screenshots/multiwin.png) | |
+
 | 拉远到最大（镜头留在室内） | 俯视（自由俯仰） |
 | --- | --- |
 | ![全景](docs/screenshots/room-overview.png) | ![俯视](docs/screenshots/top-view.png) |
@@ -169,6 +173,8 @@ space-connect-four/
   ⑥ **穿透层数 `depth`**：线在中间层（z=1/2 或 x=1/2）时，从较近的一侧看（只穿 1 层柱子，而不是 2 层）—— `depth = |hx|·(hx>0 ? 3−cx : cx) + |hz|·(hz>0 ? 3−cz : cz)`（cx/cz 是连线中心的格坐标）。
   评分：`blocked*100 + 外表面偏差*70 + depth*25 + align*55 + 距离差*3 + 仰角偏差*25`。视线中心略下移留出结算面板空间，缓动用 easeInOutCubic。
 - **发光**：获胜的 4 枚棋子按获胜方配色设置 emissive 并按正弦脉冲闪烁（同时轻微缩放），另加一条穿过 4 个圆心的连线。**白方**：emissive `0xffc247` 暖金、强度 0.75~2.25（原样），连线 `0xffd470`；**棕方**：emissive `0x8a4b22`（与棋子木色同棕）、强度 0.2~1.0（峰值只到白方的约 1/2，保持棕色、不会亮成金白），连线 `0xd98a3a` 棕金。`window.__scf.getDebug().winGlow` 可看当前发光配色 / 强度。
+
+  **一手连成多条四连时**（最后一子同时成 2 / 3 条线）：**所有成线的棋子都亮**（并集去重：双四连共享 1 子 → 7 枚都发光）、**每条线各画一条发光连线**（`startGlow(lines, winner)`；`winGlow.lineCount / lineHexes / lines`）—— 单线时与原效果完全一致。取景改走 `computeWinViewMulti(lines)`：在 36 方位 × 6 仰角（多线时含更高俯角 0.9/1.2/1.6）里选「所有棋子不被挡、都在视场里、不顺着任一条线看、且各条线在屏幕上的投影夹角尽量大（不叠在一起）」的机位；`getDebug().winViewInfo = {lineCount, blocked, outOfFrame, dist, deg, elev, pos, target}`。
 - **三连提示（可选）**：`findThreatLines(board)` 扫 76 条线 → 找「3 个同色子 + 1 个空位，且空位就是该柱最下面的空位（现在就能落）」的线（`threatHint` 开且 `status==='playing'` 才生效）。**落稳后才闪**：`syncThreatHints(st)` 在 state 到达时只做「已消失的线立即停闪 + 标记 `pendingThreatSync`」；`animate` 里等 `falling.length === 0`（第三颗棋子弹跳结束）才 `finishThreatSync()` → `spawnThreatFlash()` = 3 枚棋子 emissive（白 `0xffc247` / 棕 `0x8a4b22`）+ 空位半透明光球（`pieceGeo`，白 `0xffc96a` / 棕 `0xffa14a`），**不画线**。`updateThreatFx(now)` 每帧 2.2Hz 正弦闪烁（`stoneIntensity` 0.12~0.92、`markOpacity` 0.08~0.42）+ 结尾 0.35s 淡出，**2.6s** 自动消失。`announcedThreats`（Set，key = 玩家 + 4 格索引）保证**同一组 3 颗棋子一局只提示一次**（新开一局清空）；被挡住 → 立即 dispose。选项来自房间：`create/solo` 消息带 `threatHint`，等待阶段房主可发 `option` 改，开局后锁定。`__scf.getDebug()` 里 `threatHint / threats / threatFx / threatPending / announcedThreats` 可查。
 - **相机安全**：`maxPolarAngle < 90°` 保证镜头不低于目标（不会看到桌面下）；不限制最小俯仰角（自由转动）；平移目标被 clamp 在棋盘附近；缩放距离限制在 13.5–32。房间放大后默认视角的旋转半径（约 16.9）小于半边长 19，正常旋转不会越墙。
 - **视角**：OrbitControls（带阻尼）支持旋转 / 缩放 / 平移 / 重置。首页待机时缓慢自动旋转。
@@ -182,13 +188,15 @@ space-connect-four/
 | 方向 | 消息 |
 | --- | --- |
 | 客户端 → 服务器 | `{type:'create', name, threatHint?, starter?}` · `{type:'join', code, name}` · `{type:'solo', name, difficulty?, threatHint?, starter?}`（人机对战；`difficulty` 1 简单 / 2 普通 / 3 困难，缺省 3） · `{type:'option', key:'threatHint'|'starter', value}`（房主在等待阶段改选项） · `{type:'move', x, z}` · `{type:'rematch'}` · `{type:'leave'}` |
-| 服务器 → 客户端 | `{type:'assigned', code, playerIndex, name}` · `{type:'state', code, solo, aiLevel, threatHint, status, players, board, turn, starter, winner, winLine, moveCount, lastMove}` · `{type:'error', message}` · `{type:'opponentLeft'}` |
+| 服务器 → 客户端 | `{type:'assigned', code, playerIndex, name}` · `{type:'state', code, solo, aiLevel, threatHint, status, players, board, turn, starter, winner, winLine, winLines, moveCount, lastMove}` · `{type:'error', message}` · `{type:'opponentLeft'}` |
 
 `aiLevel` = 人机对战难度（1/2/3；非 solo 为 0）；`threatHint` = 三连提示开关（只有 `status==='waiting'` 时房主可发 `option` 修改，开局后锁定）。
 
 `starter` = 先手（0 = 房主 / 玩家，1 = 客人 / 电脑；缺省 0）；`create` / `solo` 可带，等待阶段房主可发 `option {key:'starter'}` 改，客人加入时 `turn = starter`；`solo` 的 `starter=1` 时电脑先落子；`rematch` 仍 `starter = 1 - starter`。
 
 `board` 是长度 64 的数组，索引 `x + 4*z + 16*y`；0 空、1 白、2 棕。
+
+`winLines` = 全部获胜线（`[line, ...]`，一手同时连成多条时有多条；`winLine` 仍保留 = 第一条，兼容旧逻辑）；`findWinLines(board)` 返回所有成线、`findWinLine` 仍返回第一条。
 
 ### HTTP 长轮询传输（`/api/action` + `/api/poll`，WS 不可用时自动降级）
 
@@ -210,6 +218,7 @@ node test/rotate.test.js    # 手机端进房自动横屏：私有 meta、fullsc
 node test/http.test.js      # HTTP 轮询传输协议 + WS 失败自动降级（18 项）
 node test/picking.test.js   # 低视角柱子拾取精准度：点柱顶必须命中该柱（17 项）
 node test/winview.test.js   # 获胜取景：外表面线从外侧看 / 中间层从少穿一层的一侧看 / 体对角线正对对角面（73 项）
+node test/multiwin.test.js   # 多线四连（双四连）：所有成线都亮 + 多条线取景把 7 枚都收进画面（26 项）
 node test/result-mobile.test.js # 手机端结算面板：竖屏 167→53px、横屏 53px，棋盘终局可见 + 再来一局（15 项）
 node test/glow.test.js      # 获胜发光颜色：棕方保持棕色发光（0x8a4b22，非金色）闪烁 + 白方仍金色（24 项）
 node test/options.test.js   # 开局选项：自绘滑条拖动+磁吸（鼠标/触摸）/ threatHint 开关 / 房主等待页切换 / 开局后锁定（42 项）
@@ -237,6 +246,7 @@ node test/tunnel-check.js <公网地址>  # 用无头 Chrome 走公网隧道跑�
 - `rematch.test.js` 使用临时端口 8159 / 9358；`solo-rematch.test.js` 使用 8161 / 9360（截图 `test/shots-visual/rematch-overview.png`、`rematch-flight.png`、`rematch-after.png`）。
 - `http.test.js` 使用临时端口 8133 / 9340；`tunnel-check.js` 使用本机 8000 服务器 + 9341。
 - `picking.test.js` 使用临时端口 8135 / 9342；`winview.test.js` 使用 8139 / 9346（截图 `test/shots-visual/winview-z0.png`）。
+- `multiwin.test.js` 使用临时端口 8165 / 9368（截图 `test/shots-visual/multiwin.png`）。
 - `ai.test.js` 不开端口；`solo.test.js` 使用临时端口 8141 / 9349（截图 `test/shots-visual/solo-game.png`）。
 
 ## 调试钩子
