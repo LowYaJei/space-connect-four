@@ -22,7 +22,8 @@
     "test:threat": "node test/threat.test.js",
     "test:starter": "node test/starter.test.js",
     "test:rematch": "node test/rematch.test.js",
-    "test:solo-rematch": "node test/solo-rematch.test.js"
+    "test:solo-rematch": "node test/solo-rematch.test.js",
+    "test:multiwin": "node test/multiwin.test.js"
   },
   "engines": {
     "node": ">=18"
