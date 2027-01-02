@@ -70,8 +70,9 @@ function generateLines() {
 
 const LINES = generateLines();
 
-/** 扫描棋盘，返回任意一条被同一方占满的直线；没有则返回 null */
-function findWinLine(board) {
+/** 扫描棋盘，返回**所有**被同一方占满的直线（一手同时连成多条时会有多条）；没有则返回 [] */
+function findWinLines(board) {
+  const out = [];
   for (const line of LINES) {
     const first = board[idx(line[0][0], line[0][1], line[0][2])];
     if (first === EMPTY) continue;
@@ -80,9 +81,15 @@ function findWinLine(board) {
       const [x, y, z] = line[i];
       if (board[idx(x, y, z)] !== first) { ok = false; break; }
     }
-    if (ok) return { player: first, line };
+    if (ok) out.push({ player: first, line });
   }
-  return null;
+  return out;
+}
+
+/** 扫描棋盘，返回任意一条被同一方占满的直线；没有则返回 null（兼容旧调用） */
+function findWinLine(board) {
+  const wins = findWinLines(board);
+  return wins.length ? wins[0] : null;
 }
 
 /** 该柱受重力影响、下一枚棋子会落到的层数；满了返回 -1 */
@@ -109,6 +116,7 @@ module.exports = {
   LINES,
   generateLines,
   findWinLine,
+  findWinLines,
   lowestEmpty,
   linesThrough,
 };
